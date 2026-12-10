@@ -1,0 +1,59 @@
+# Security Policy
+
+## Supported Versions
+
+| Version | Status |
+|---------|--------|
+| 0.1.x | Experimental / early release |
+
+## Security Architecture
+
+Mostro Admin Monitor is designed around privilege separation
+and data minimization.
+
+- Read-only access to the Mostro SQLite database.
+- Separate restricted monitoring service account.
+- HMAC-SHA256 pseudonymization of trade identifiers.
+- Allowlisted journal event extraction.
+- Sanitization of payment method labels.
+- Private Telegram destination verification.
+- Restrictive runtime file permissions.
+- No direct Lightning wallet access by the monitoring application.
+
+## Privacy Considerations
+
+Pseudonymization is not equivalent to anonymization.
+
+Trade amounts, currencies, timestamps and operational statistics
+may remain sensitive and potentially correlatable.
+
+Telegram bot conversations are not end-to-end encrypted.
+Dashboard messages and notifications can be forwarded.
+
+Operators must evaluate these risks before enabling notifications.
+
+## Deployment Requirements
+
+- Never expose the monitoring files publicly.
+- Never grant the monitoring account access to Mostro private keys.
+- Never grant the monitoring account access to Lightning macaroons.
+- Keep application code owned by root and non-writable by service users.
+- Generate a unique reference key for each deployment.
+- Use a dedicated Telegram bot whenever possible.
+- Protect all configuration files and runtime databases.
+- Never commit production data or credentials.
+
+## Reporting a Vulnerability
+
+Please use GitHub private vulnerability reporting when available.
+
+Do not disclose credentials, production logs, private keys,
+payment hashes or real trade information in public issues.
+
+## Disclaimer
+
+This project is independently maintained community software.
+It has not undergone an independent security audit.
+
+Operators are responsible for reviewing and securing their
+deployment before using it in production.

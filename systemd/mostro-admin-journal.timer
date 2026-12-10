@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic Mostro journal collection
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

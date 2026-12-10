@@ -1,0 +1,12 @@
+# /etc/systemd/system/mostro-admin-monitor.timer
+[Unit]
+Description=Mostro Private Monitor - 15 seconds
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=mostro-admin-monitor.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,19 @@
+# /etc/systemd/system/mostro-admin-exporter.service
+[Unit]
+Description=Mostro Private Monitor - Database Exporter
+After=mostro.service
+Requisite=mostro.service
+
+[Service]
+Type=oneshot
+User=mostro
+Group=mostro
+UMask=0027
+ExecStart=/usr/bin/python3 -B /opt/mostro-admin-monitor/export_snapshot.py
+TimeoutStartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mostro-admin-export
+RestrictAddressFamilies=AF_UNIX

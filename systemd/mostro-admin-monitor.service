@@ -1,0 +1,24 @@
+# /etc/systemd/system/mostro-admin-monitor.service
+[Unit]
+Description=Mostro Private Telegram Monitor
+Requires=mostro-admin-exporter.service
+After=mostro-admin-exporter.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mostro-monitor
+Group=mostro-monitor
+WorkingDirectory=/opt/mostro-admin-monitor
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/mostro-admin-monitor/runner.py --send
+StandardInput=file:/var/lib/mostro-admin-export/snapshot.json
+TimeoutStartSec=360
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mostro-admin-monitor
+InaccessiblePaths=/opt/mostro
+InaccessiblePaths=/opt/mostro-admin-monitor/reference.key
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

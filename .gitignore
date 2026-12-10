@@ -1,0 +1,38 @@
+__pycache__/
+*.pyc
+*.db
+*.db-*
+*.sqlite*
+*.key
+*.env
+*.log
+*.json
+*.bak*
+*.baseline
+*.pre-*
+.env
+.venv/
+
+# Local environments and caches
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Runtime and sensitive files
+*.pem
+*.secret
+*.token
+*.lock
+*.tmp
+*.sqlite3
+*.tar
+*.tar.gz
+*.zip
+
+# Local editor files
+.vscode/
+.idea/
+*.swp
+*~
