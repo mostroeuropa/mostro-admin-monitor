@@ -57,3 +57,17 @@ It has not undergone an independent security audit.
 
 Operators are responsible for reviewing and securing their
 deployment before using it in production.
+
+## Accounting boundary
+
+The optional collector requires a dedicated system user and macaroon with
+only LookupInvoice, DecodePayReq and TrackPaymentV2. Keep accounting inputs,
+credentials and cached state unreadable by the Telegram monitor. Restrict
+network access to the configured LND endpoint and Kraken as appropriate for
+the installation. The monitor separately requires Telegram connectivity.
+
+Never attach raw snapshots, account feeds, journals, node output or
+credential files to issue reports. They can identify activity even with
+order identifiers pseudonymized. Share a synthetic reproducer and redact
+deployment-specific details. Do not commit environment overrides, captured
+invoices or real payment hashes.

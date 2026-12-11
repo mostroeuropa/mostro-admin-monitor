@@ -94,3 +94,22 @@ reference keys or journal feeds.
 
 Issues, security reviews, tests and pull requests are welcome.
 Never include sensitive production data in issue reports.
+
+## v0.3.0 release candidate
+
+Mostro Admin Monitor is an independent MostroEuropa project. It provides
+a private Telegram dashboard, Detailed and Compact trade notifications,
+transaction timelines, escrow, payout, bond and dispute status, and optional
+Lightning accounting. Use only a private Telegram destination whose members
+are authorized to see order and revenue information.
+
+The accounting collector independently reconciles completed trades against
+the escrow invoice and recorded outgoing payments. The dashboard distinguishes
+Mostro-derived estimates from verified Lightning totals and reports coverage.
+Net revenue is gross escrow minus payout, developer fees and routing costs,
+before infrastructure costs and taxes. Optional EUR conversions use a
+timestamped Kraken BTC/EUR quote sampled around collection time. They are
+current valuations of satoshi totals, independent of the trade date.
+
+See [installation](INSTALL.md), [security](SECURITY.md),
+[architecture](ARCHITECTURE.md), and [changes](CHANGELOG.md).

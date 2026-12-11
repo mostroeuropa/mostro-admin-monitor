@@ -1,12 +1,14 @@
 import json
+import os
 import re
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from accounting import age_seconds, eur, rate_price
 
 SOURCE = Path(
-    "/var/lib/mostro-accounting-output/summary.json"
+    os.getenv("ACCOUNTING_OUTPUT", "/var/lib/mostro-accounting-output/summary.json")
 )
 
 def initialize_accounting_events(db):
@@ -26,14 +28,10 @@ def ingest_accounting_events(db, current, path=SOURCE):
     try:
         data = json.loads(path.read_text())
 
-        if data["schema"] != 1:
+        if data["schema"] != 2:
             return []
 
-        age = (
-            datetime.now(timezone.utc)
-            - datetime.fromisoformat(data["generated_at"])
-        ).total_seconds()
-
+        age = age_seconds(data["generated_at"], datetime.now(timezone.utc))
         if not -30 <= age <= 180:
             return []
 
@@ -105,21 +103,8 @@ def ingest_accounting_events(db, current, path=SOURCE):
         return []
 
     events = []
-    price = None
-
-    try:
-        rate = data["rate"]
-        candidate = Decimal(rate["price"])
-
-        if (
-            candidate.is_finite()
-            and candidate > 0
-            and -30 <= time.time() - rate["timestamp"] <= 900
-        ):
-            price = candidate
-
-    except Exception:
-        pass
+    rate = data.get("rate")
+    price = rate_price(rate, time.time())
 
     for ref, result in validated.items():
         order = tracked.get(ref)
@@ -148,13 +133,9 @@ def ingest_accounting_events(db, current, path=SOURCE):
         }
 
         if price is not None:
-            event["eur_current"] = str(
-                (
-                    Decimal(result["net_msat"])
-                    * price / Decimal(100_000_000_000)
-                ).quantize(Decimal("0.01"))
-            )
+            event["eur_current"] = eur(result["net_msat"], price)
             event["btc_eur"] = str(price)
+            event["quoted_at"] = rate["timestamp"]
 
         events.append(event)
 
@@ -176,11 +157,13 @@ def render_accounting_event(event):
         f"Net revenue: {sats('net_msat')}",
     ]
 
-    if event.get("eur_current") is not None:
+    rate = {"source": "Kraken", "timestamp": event.get("quoted_at"), "price": event.get("btc_eur")}
+    if rate_price(rate, time.time()) is not None and event.get("eur_current") is not None:
+        quoted = datetime.fromtimestamp(rate["timestamp"], timezone.utc).isoformat()
         lines.extend([
             f"Current value: EUR {event['eur_current']}",
             f"BTC/EUR: {event['btc_eur']}",
-            "Rate source: Kraken",
+            f"Rate: Kraken | {quoted}",
         ])
     else:
         lines.append("EUR conversion unavailable")
@@ -188,7 +171,7 @@ def render_accounting_event(event):
     lines.extend([
         "",
         "Verified against Lightning payments",
-        "Excludes other infrastructure costs",
+        "Before infrastructure costs and taxes",
     ])
 
     return "\n".join(lines)

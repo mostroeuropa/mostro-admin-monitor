@@ -281,3 +281,82 @@ Never overwrite existing credentials or reference keys.
 - Notification delivery is not guaranteed to be exactly once.
 
 See README.md and SECURITY.md for further information.
+
+## Optional Lightning accounting
+
+Enable accounting only after the baseline monitor works. Install an `lncli`
+binary appropriate for the node version at `/usr/local/bin/lncli`. Validate
+the read-only command response formats in staging before enabling.
+Provision the TLS certificate and a dedicated LND macaroon out of band.
+The macaroon must grant exactly these URI permissions:
+
+- `uri:/lnrpc.Lightning/LookupInvoice`
+- `uri:/lnrpc.Lightning/DecodePayReq`
+- `uri:/routerrpc.Router/TrackPaymentV2`
+
+Run as root:
+
+    groupadd --system mostro-accounting
+    useradd --system --gid mostro-accounting --no-create-home \
+        --home-dir /var/lib/mostro-accounting --shell /usr/sbin/nologin mostro-accounting
+    install -d -o root -g root -m 0755 /etc/mostro-accounting
+    install -d -o root -g mostro-accounting -m 0750 /etc/mostro-accounting/credentials
+    install -d -o mostro -g mostro-accounting -m 2750 /var/lib/mostro-accounting-input
+    install -d -o mostro-accounting -g mostro-monitor -m 2750 /var/lib/mostro-accounting-output
+    install -m 0640 examples/accounting-exporter.env.example /etc/mostro-accounting/exporter.env
+    install -m 0640 examples/accounting-collector.env.example /etc/mostro-accounting/collector.env
+    install -m 0644 systemd/mostro-admin-accounting* /etc/systemd/system/
+
+Place `tls.cert` and `accounting.macaroon` in the credentials directory
+with ownership `root:mostro-accounting` and mode `0640`. Keep the monitor
+out of both the Mostro and accounting groups. The collector's private state
+directory is created by systemd. Root must own the environment files.
+Set the same IANA timezone in both environment files for dashboard and
+accounting boundaries. For custom paths, update the matching systemd
+path restrictions and confirm permissions using the service identities.
+The monitor's accounting summary path can be overridden with
+`Environment=ACCOUNTING_OUTPUT=/example/path/summary.json`.
+
+    systemd-analyze verify /etc/systemd/system/mostro-admin-accounting*
+    systemctl daemon-reload
+    systemctl start mostro-admin-accounting.service
+    systemctl enable --now mostro-admin-accounting.timer
+
+Check service state and the ownership and modes of the feeds. Avoid printing
+the accounting input or raw Lightning command output.
+
+## Troubleshooting
+
+- **Accounting unavailable.** Check the exporter and collector service
+  results. Verify schema compatibility in staging, the reference key,
+  and directory permissions. The Telegram monitor can run independently.
+- **Low reconciliation coverage.** Read the summary's aggregate unresolved
+  counts. Confirm clock synchronization and the reference, amount and fee
+  columns. Pending or unverifiable trades contribute no verified revenue.
+  A fresh cache takes multiple timer runs to reconcile historical orders.
+- **Service timeout.** Keep the service timeout above RPC budget multiplied
+  by per-call timeout, plus space for SQLite, exporting, and the rate request.
+- **Missing EUR values.** Confirm Kraken availability and the clock.
+  Verified millisatoshi totals remain visible. The quote lifetime is 15 minutes.
+- **Stale feed.** Check timer status, exporter errors and local permissions.
+  Stale data is labeled and stale feeds suppress new accounting notifications.
+- **Corrupt accounting cache.** Stop the accounting timer and collector,
+  quarantine the private database and its sidecars, and restart the timer
+  to rebuild verification from the read-only sources. Preserve the monitor's
+  separate queue database to retain notification deduplication.
+
+## Upgrade and rollback
+
+In staging, preserve the configuration, reference key and monitor database
+in a restricted backup. Stop the monitor and accounting timers and wait for
+active services to finish before replacing modules or taking a database copy.
+Install the new source and units together, reload systemd, validate the exporter,
+then re-enable the timers. Schema 2 accounting feeds require matching exporter,
+collector and monitor versions. Older accounting cache rows are ignored and
+revalidated under the new schema.
+
+For rollback, stop both timers, restore the previous modules, units and
+matching configuration, and reload systemd. Restore the previous monitor
+database only when required for compatibility. Restoring an older queue can
+cause previously delivered notifications to be sent again. Keep archived data
+private and remove obsolete accounting feeds from the active directories.

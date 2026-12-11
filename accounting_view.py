@@ -1,14 +1,15 @@
 import json
+import os
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from accounting import rate_price, age_seconds, PERIODS, TOTALS
 
 SOURCE = Path(
-    "/var/lib/mostro-accounting-output/summary.json"
+    os.getenv("ACCOUNTING_OUTPUT", "/var/lib/mostro-accounting-output/summary.json")
 )
-TZ = ZoneInfo("UTC")
+
 
 def sats(msat):
     return f"{Decimal(msat) / 1000:,.3f}"
@@ -27,16 +28,10 @@ def render_accounting(path=SOURCE):
     try:
         data = json.loads(path.read_text())
 
-        if data["schema"] != 1:
+        if data["schema"] != 2:
             raise ValueError("Invalid schema")
 
-        generated = datetime.fromisoformat(
-            data["generated_at"]
-        )
-
-        age = (
-            datetime.now(timezone.utc) - generated
-        ).total_seconds()
+        age = age_seconds(data["generated_at"], datetime.now(timezone.utc))
 
         if age < -30:
             raise ValueError("Invalid timestamp")
@@ -56,22 +51,14 @@ def render_accounting(path=SOURCE):
         ):
             raise ValueError("Invalid accounting totals")
 
-        rate = data.get("rate") or {}
-        price = None
-
-        if rate:
-            try:
-                candidate = Decimal(rate["price"])
-                rate_age = time.time() - rate["timestamp"]
-
-                if (
-                    candidate.is_finite()
-                    and candidate > 0
-                    and -30 <= rate_age <= 900
-                ):
-                    price = candidate
-            except Exception:
-                pass
+        for name in PERIODS:
+            period = periods[name]
+            if any(type(period[key]) is not int for key in TOTALS):
+                raise ValueError("Invalid accounting period")
+            if period["net_msat"] != period["gross_msat"] - period["developer_msat"] - period["routing_msat"]:
+                raise ValueError("Inconsistent accounting period")
+        rate = data.get("rate")
+        price = rate_price(rate, time.time())
 
         coverage = (
             reconciled / completed * 100
@@ -109,8 +96,8 @@ def render_accounting(path=SOURCE):
 
         if price is not None:
             quoted = datetime.fromtimestamp(
-                rate["timestamp"], TZ
-            ).strftime("%d/%m %H:%M %Z")
+                rate["timestamp"], timezone.utc
+            ).strftime("%Y-%m-%d %H:%M:%S %Z")
 
             lines.extend([
                 f"BTC/EUR: {price:,.2f}",
@@ -124,8 +111,8 @@ def render_accounting(path=SOURCE):
             lines.append("⚠️ Accounting data stale")
 
         lines.extend([
-            "Periods based on escrow settlement",
-            "Verified trades only; excludes other node costs",
+            f"Periods based on escrow settlement ({data['timezone']})",
+            "Net revenue after developer and routing fees, before infrastructure costs and taxes",
         ])
 
         return lines

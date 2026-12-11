@@ -22,3 +22,4 @@ ReadWritePaths=/var/lib/mostro-admin-monitor
 InaccessiblePaths=/opt/mostro
 InaccessiblePaths=/opt/mostro-admin-monitor/reference.key
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/etc/mostro-accounting/credentials -/var/lib/mostro-accounting -/var/lib/mostro-accounting-input

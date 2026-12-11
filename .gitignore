@@ -36,3 +36,26 @@ htmlcov/
 .idea/
 *.swp
 *~
+
+# Lightning credentials and deployment artifacts
+*.macaroon
+*.cert
+*.crt
+*.p12
+*.pfx
+*.der
+*.backup
+*.dump
+*.sql
+*.db3
+*.gz
+*.xz
+*.bin
+*.exe
+lncli
+id_rsa*
+id_ed25519*
+credentials/
+runtime/
+backups/
+dist/

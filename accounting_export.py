@@ -1,31 +1,29 @@
-import json
+from contextlib import closing
 import os
 import sqlite3
-import tempfile
 from pathlib import Path
 from datetime import datetime, timezone
 from exporter import reference
+from accounting import atomic_json
 
-TARGET = Path("/var/lib/mostro-accounting-input/orders.json")
+TARGET = Path(os.getenv("ACCOUNTING_INPUT", "/var/lib/mostro-accounting-input/orders.json"))
 
 def main():
     key = Path(
-        "/opt/mostro-admin-monitor/reference.key"
+        os.getenv("MOSTRO_REFERENCE_KEY", "/opt/mostro-admin-monitor/reference.key")
     ).read_bytes()
 
     if len(key) != 32:
         raise RuntimeError("Invalid reference key")
 
-    with sqlite3.connect(
-        "file:/opt/mostro/mostro.db?mode=ro",
-        uri=True, timeout=5
-    ) as db:
+    database = Path(os.getenv("MOSTRO_DB", "/opt/mostro/mostro.db")).resolve()
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         db.row_factory = sqlite3.Row
         rows = db.execute("""
             SELECT id, hash, buyer_invoice,
                    payout_payment_hash,
                    dev_fee_payment_hash,
-                   dev_fee, dev_fee_paid
+                   amount, fee, dev_fee, dev_fee_paid
             FROM orders
             WHERE status IN ('success','completed-by-admin')
         """).fetchall()
@@ -33,7 +31,8 @@ def main():
     orders = []
 
     for row in rows:
-        invoice = (row["buyer_invoice"] or "").strip()
+        invoice = row["buyer_invoice"]
+        invoice = invoice.strip() if isinstance(invoice, str) else ""
 
         if invoice.lower().startswith("lightning:"):
             invoice = invoice[10:]
@@ -44,26 +43,22 @@ def main():
             "invoice": invoice if invoice.lower().startswith("lnbc") else None,
             "payout": row["payout_payment_hash"],
             "developer": row["dev_fee_payment_hash"],
+            "amount": row["amount"],
+            "fee": row["fee"],
             "dev_fee": row["dev_fee"],
             "dev_paid": row["dev_fee_paid"],
         })
 
-    fd, name = tempfile.mkstemp(dir=TARGET.parent)
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump({
-                "schema": 1,
-                "generated_at": datetime.now(timezone.utc).isoformat(),
-                "orders": orders
-            }, f)
-            os.fchmod(f.fileno(), 0o640)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(name, TARGET)
-    finally:
-        Path(name).unlink(missing_ok=True)
+    atomic_json(TARGET, {
+        "schema": 2,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "orders": orders,
+    })
 
     print("Accounting export: OK;", len(orders), "orders")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, sqlite3.Error, ValueError, TypeError, RuntimeError):
+        raise SystemExit("Accounting export failed; check database and configuration") from None
