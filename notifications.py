@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 
 import json
+from datetime import datetime
+from trade_details import TZ, format_duration
 import urllib.parse
 import urllib.request
 from monitor import BASE, load_env
@@ -26,8 +28,10 @@ from journal_notifications import (
     TITLES as JOURNAL_TITLES, journal_lines
 )
 TITLES.update(JOURNAL_TITLES)
+TITLES["accounting_reconciled"] = "💰 TRADE REVENUE RECONCILED"
+from accounting_events import render_accounting_event
 
-def render_notification(event, timestamp):
+def render_notification(event, timestamp, mode="detailed"):
 
     title = (
         "🔓 ESCROW RELEASED"
@@ -58,10 +62,12 @@ def render_notification(event, timestamp):
     if isinstance(amount, int) and amount > 0:
         lines.append(f"⚡ {amount:,} sats")
 
+    dt = datetime.fromisoformat(timestamp)
+    detected = dt.astimezone(TZ).strftime("%Y-%m-%d %H:%M:%S %Z") if dt.utcoffset() is not None else timestamp + " (timezone unknown)"
     lines.extend([
         "",
         f"Trade ref: {event['ref'][:12]}",
-        f"Detected: {timestamp[:19].replace('T', ' ')}",
+        f"Detected: {detected}",
         "",
         "🔒 Admin only",
     ])
@@ -70,8 +76,21 @@ def render_notification(event, timestamp):
         minutes = event["elapsed_seconds"] // 60
         lines.append(f"Payout waiting: {minutes} minutes")
 
+    if event["event"] == "accounting_reconciled":
+        lines.append(render_accounting_event(event))
+        return "\n".join(lines)
+
     lines.extend(journal_lines(event))
-    extra = render_details(event)
+    if mode == "compact" and event["event"] in {"trade_started", "escrow_locked", "fiat_sent", "escrow_released"}:
+        details = event.get("details") or {}
+        lines.append("Status: " + str(details.get("status") or event.get("status") or "N/A"))
+        durations = details.get("durations") or {}
+        for key, label in (("take_to_escrow", "Time to escrow"), ("escrow_to_release", "Escrow to release")):
+            if durations.get(key) is not None:
+                lines.append(label + ": " + format_duration(durations[key]))
+        extra = ""
+    else:
+        extra = render_details(event, timestamp)
 
     if extra:
         lines.append(extra)
@@ -96,6 +115,9 @@ class PrivateTelegram:
 
         self.token = public["TELEGRAM_BOT_TOKEN"]
         self.chat_id = admin["TELEGRAM_ADMIN_CHAT_ID"]
+        self.mode = admin.get("NOTIFICATION_MODE", "detailed").lower()
+        if self.mode not in {"detailed", "compact"}:
+            raise RuntimeError("Invalid notification mode")
 
         if not self.chat_id.isdecimal():
             raise RuntimeError("Invalid private destination")
@@ -165,6 +187,7 @@ def deliver_pending(db):
         text = render_notification(
             event,
             row["created_at"],
+            mode=telegram.mode,
         )
 
         telegram.send(text)

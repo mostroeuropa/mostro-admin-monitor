@@ -1,0 +1,194 @@
+import json
+import re
+import time
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+SOURCE = Path(
+    "/var/lib/mostro-accounting-output/summary.json"
+)
+
+def initialize_accounting_events(db):
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS accounting_seen (
+            ref TEXT PRIMARY KEY
+        )
+    """)
+
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS accounting_initialized (
+            id INTEGER PRIMARY KEY CHECK(id=1)
+        )
+    """)
+
+def ingest_accounting_events(db, current, path=SOURCE):
+    try:
+        data = json.loads(path.read_text())
+
+        if data["schema"] != 1:
+            return []
+
+        age = (
+            datetime.now(timezone.utc)
+            - datetime.fromisoformat(data["generated_at"])
+        ).total_seconds()
+
+        if not -30 <= age <= 180:
+            return []
+
+        trades = data["trades"]
+
+        if not isinstance(trades, dict):
+            return []
+
+        if len(trades) != data["reconciled"]:
+            return []
+
+        tracked = current.get("tracked_orders", {})
+
+        validated = {}
+
+        for ref, result in trades.items():
+            if not re.fullmatch(r"[A-F0-9]{24}", ref):
+                return []
+
+            keys = (
+                "gross_msat", "developer_msat",
+                "routing_msat", "net_msat"
+            )
+
+            if any(type(result[k]) is not int for k in keys):
+                return []
+
+            if min(result["developer_msat"],
+                   result["routing_msat"]) < 0:
+                return []
+
+            if result["net_msat"] != (
+                result["gross_msat"]
+                - result["developer_msat"]
+                - result["routing_msat"]
+            ):
+                return []
+
+            validated[ref] = {
+                k: result[k] for k in keys
+            }
+
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+    initialized = db.execute("""
+        SELECT 1 FROM accounting_initialized WHERE id=1
+    """).fetchone()
+
+    if not initialized:
+        historical = set(validated)
+
+        historical.update(
+            ref for ref, order in tracked.items()
+            if order.get("status") in {
+                "success", "completed-by-admin"
+            }
+        )
+
+        db.executemany("""
+            INSERT OR IGNORE INTO accounting_seen(ref)
+            VALUES (?)
+        """, [(ref,) for ref in historical])
+
+        db.execute("""
+            INSERT INTO accounting_initialized VALUES (1)
+        """)
+
+        return []
+
+    events = []
+    price = None
+
+    try:
+        rate = data["rate"]
+        candidate = Decimal(rate["price"])
+
+        if (
+            candidate.is_finite()
+            and candidate > 0
+            and -30 <= time.time() - rate["timestamp"] <= 900
+        ):
+            price = candidate
+
+    except Exception:
+        pass
+
+    for ref, result in validated.items():
+        order = tracked.get(ref)
+
+        if not order or order.get("status") not in {
+            "success", "completed-by-admin"
+        }:
+            continue
+
+        inserted = db.execute("""
+            INSERT OR IGNORE INTO accounting_seen(ref)
+            VALUES (?)
+        """, (ref,)).rowcount
+
+        if not inserted:
+            continue
+
+        event = {
+            "event": "accounting_reconciled",
+            "ref": ref,
+            "kind": order.get("kind"),
+            "fiat_amount": order.get("fiat_amount"),
+            "fiat_code": order.get("fiat_code"),
+            "amount": order.get("amount"),
+            "accounting": result,
+        }
+
+        if price is not None:
+            event["eur_current"] = str(
+                (
+                    Decimal(result["net_msat"])
+                    * price / Decimal(100_000_000_000)
+                ).quantize(Decimal("0.01"))
+            )
+            event["btc_eur"] = str(price)
+
+        events.append(event)
+
+    return events
+
+def render_accounting_event(event):
+    result = event["accounting"]
+
+    def sats(key):
+        return f"{Decimal(result[key]) / 1000:,.3f} sats"
+
+    lines = [
+        "💰 VERIFIED TRADE ACCOUNTING",
+        "",
+        f"Gross fees: {sats('gross_msat')}",
+        f"Developer fees: {sats('developer_msat')}",
+        f"Routing costs: {sats('routing_msat')}",
+        "",
+        f"Net revenue: {sats('net_msat')}",
+    ]
+
+    if event.get("eur_current") is not None:
+        lines.extend([
+            f"Current value: EUR {event['eur_current']}",
+            f"BTC/EUR: {event['btc_eur']}",
+            "Rate source: Kraken",
+        ])
+    else:
+        lines.append("EUR conversion unavailable")
+
+    lines.extend([
+        "",
+        "Verified against Lightning payments",
+        "Excludes other infrastructure costs",
+    ])
+
+    return "\n".join(lines)

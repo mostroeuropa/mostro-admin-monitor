@@ -1,8 +1,9 @@
 """Detailed private Mostro notifications."""
 
 import re
+from datetime import datetime
 
-from trade_details import format_timestamp, format_duration
+from trade_details import format_timestamp, format_duration, elapsed, COMPLETED, TZ
 
 
 def number(value):
@@ -38,7 +39,7 @@ def safe_text(value, limit=120):
     return value
 
 
-def render_details(event):
+def render_details(event, timestamp=None):
     details = event.get("details")
 
     if not isinstance(details, dict):
@@ -50,7 +51,7 @@ def render_details(event):
     disputes = details.get("disputes", [])
 
     event_type = event.get("event")
-    completed = event_type == "trade_completed"
+    completed = details.get("status") in COMPLETED or event_type == "trade_completed"
 
     lines = [
         "",
@@ -97,8 +98,11 @@ def render_details(event):
     dev_paid = details.get("dev_fee_paid")
 
     lines.append(
-        "Developer fee paid: "
-        + {0: "No", 1: "Yes"}.get(dev_paid, "N/A")
+        "Developer fee status: "
+        + ("Paid" if dev_paid == 1 else
+           "Not due" if financial.get("dev_fee_sats") == 0 else
+           "Unpaid (retry recorded)" if dev_paid == 0 and (details.get("dev_fee_failed_attempts") or 0) > 0 else
+           "Not yet recorded as paid" if dev_paid == 0 else "Unknown")
     )
 
     if completed:
@@ -137,6 +141,8 @@ def render_details(event):
         + format_timestamp(details.get("invoice_held_at")),
         "Escrow released: "
         + format_timestamp(details.get("hold_settled_at")),
+        "Order wait: "
+        + format_duration(durations.get("creation_to_take")),
         "Time to escrow: "
         + format_duration(durations.get("take_to_escrow")),
         "Escrow to release: "
@@ -150,6 +156,21 @@ def render_details(event):
             "Total duration: "
             + format_duration(durations.get("total_trade")),
         ])
+
+    if event_type == "trade_completed" and not details.get("success_at"):
+        observed = event.get("success_observed_at") or timestamp
+        if observed:
+            try:
+                dt = datetime.fromisoformat(observed)
+                if dt.utcoffset() is not None:
+                    epoch = int(dt.timestamp())
+                    lines.extend([
+                        "Success observed: " + format_timestamp(epoch),
+                        "Taken to observation: " + format_duration(elapsed(details.get("taken_at"), epoch)),
+                        "Release to observation: " + format_duration(elapsed(details.get("hold_settled_at"), epoch)),
+                    ])
+            except (ValueError, TypeError, OverflowError):
+                pass
 
     if bonds:
         lines.extend(["", "🛡️ BONDS"])

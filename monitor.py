@@ -110,10 +110,13 @@ def render(data):
             f"Gross fees: {stats['estimated_gross_fee_sats']:,} sats",
             f"Developer fees: {stats['developer_fee_obligation_sats']:,} sats",
             f"Before routing: {stats['estimated_before_routing_sats']:,} sats",
-            "Actual net revenue: not reconciled",
+            "Verified revenue: see accounting section below",
             "",
-            "Accounting excludes actual routing costs.",
+            "Estimates exclude actual routing costs.",
         ])
+
+    from accounting_view import render_accounting
+    lines.extend(render_accounting())
 
     text = "\n".join(lines)
 

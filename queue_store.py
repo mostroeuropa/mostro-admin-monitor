@@ -3,8 +3,13 @@
 import os
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from events import detect_events
+from accounting_events import (
+    initialize_accounting_events,
+    ingest_accounting_events,
+)
 from journal_notifications import (
     initialize_journal_notifications,
     ingest_journal_notifications,
@@ -36,6 +41,7 @@ def connect(path=DB):
     """)
 
     initialize(db)
+    initialize_accounting_events(db)
     initialize_journal_notifications(db)
     db.commit()
     return db
@@ -55,19 +61,25 @@ def ingest(db, current):
 
         previous = json.loads(row["payload"]) if row else None
 
-        if previous and (
-            current["generated_at"] < previous["generated_at"]
-        ):
+        observed = datetime.fromisoformat(current["generated_at"])
+        if observed.utcoffset() is None:
+            raise ValueError("Missing snapshot timezone")
+        if previous and observed < datetime.fromisoformat(previous["generated_at"]):
             raise ValueError("Outdated snapshot")
 
         events = detect_events(previous, current)
         events.extend(
             ingest_history(db, current, previous)
         )
+        for event in events:
+            if event.get("event") == "trade_completed":
+                event["success_observed_at"] = current["generated_at"]
 
         events.extend(
             ingest_journal_notifications(db, current, previous)
         )
+
+        events.extend(ingest_accounting_events(db, current))
 
         for event in events:
             db.execute("""
