@@ -6,6 +6,10 @@ from a checkout of the candidate. Keep the VM off production networks. The
 exercise uses the default paths and creates test-only service identities.
 The only pre-existing inputs are the OS and the checkout.
 
+Run the automated rehearsal with `sudo bash tools/check_systemd.sh`.
+It follows the sequence below and leaves the installed fixture units and state
+available for inspection. GitHub Actions runs it on a fresh hosted VM.
+
 ## Prepare the synthetic Mostro installation
 
 ```sh

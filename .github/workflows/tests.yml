@@ -28,3 +28,11 @@ jobs:
           cp systemd/* "$stage/"
           printf '[Service]\nExecStart=/usr/bin/true\n' > "$stage/mostro.service"
           systemd-analyze verify "$stage"/mostro-admin-*
+      - name: Run synthetic installation with systemd
+        if: matrix.python == '3.12'
+        run: sudo bash tools/check_systemd.sh
+      - name: Report synthetic systemd unit status
+        if: failure() && matrix.python == '3.12'
+        run: |
+          systemctl list-units 'mostro-admin-*' --all
+          sudo journalctl --no-pager -n 15 -u 'mostro-admin-*'
