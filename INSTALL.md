@@ -3,14 +3,15 @@
 ## Requirements
 
 - Linux with systemd
-- Python 3.12
+- Python 3.11 or 3.12
 - A working Mostro daemon
 - Mostro SQLite database
 - A dedicated Telegram bot
 - Root access for installation
 
-The current release has been tested with Mostro v0.20.4.
-Compatibility with other versions is not guaranteed.
+Use a Mostro database that provides the columns selected by the exporters.
+The automated suite uses synthetic data. Validate your daemon schema and
+CLI responses in staging before deployment.
 
 No external Python dependencies are required.
 
@@ -83,7 +84,7 @@ Application files must not be writable by service users.
         -m 2750 /var/lib/mostro-admin-export
 
     install -d -o root -g mostro \
-        -m 2700 /var/lib/mostro-admin-journal
+        -m 0700 /var/lib/mostro-admin-journal
 
     install -d -o root -g mostro \
         -m 2750 /var/lib/mostro-admin-journal-feed
@@ -146,6 +147,11 @@ Edit telegram.env:
 Edit admin.env:
 
     TELEGRAM_ADMIN_CHAT_ID=YOUR_PRIVATE_CHAT_ID
+    NOTIFICATION_MODE=detailed
+
+Use `NOTIFICATION_MODE=compact` to shorten the start, escrow lock,
+fiat declaration, and escrow release messages. Other notifications keep
+their usual detail. See [the example](examples/admin.env.example).
 
 Only private Telegram conversations are supported.
 
@@ -256,32 +262,6 @@ Inspect service logs locally:
 
 This does not require stopping the Mostro daemon.
 
-## Upgrades
-
-Stop the monitoring timers and wait for active monitoring
-services to finish before replacing application files.
-
-Back up the monitoring runtime state and reference key
-securely.
-
-Run the automated tests for the new version before
-deployment.
-
-Never overwrite existing credentials or reference keys.
-
-## Known Limitations
-
-- Experimental early release.
-- Generic installation procedure not independently validated.
-- Mostro database schema compatibility is version-dependent.
-- Telegram bot messages are not end-to-end encrypted.
-- Trade metadata remains potentially sensitive.
-- Actual Lightning routing costs are not fully reconciled.
-- Journal cursor recovery and retention require further work.
-- Notification delivery is not guaranteed to be exactly once.
-
-See README.md and SECURITY.md for further information.
-
 ## Optional Lightning accounting
 
 Enable accounting only after the baseline monitor works. Install an `lncli`
@@ -303,16 +283,20 @@ Run as root:
     install -d -o root -g mostro-accounting -m 0750 /etc/mostro-accounting/credentials
     install -d -o mostro -g mostro-accounting -m 2750 /var/lib/mostro-accounting-input
     install -d -o mostro-accounting -g mostro-monitor -m 2750 /var/lib/mostro-accounting-output
-    install -m 0640 examples/accounting-exporter.env.example /etc/mostro-accounting/exporter.env
-    install -m 0640 examples/accounting-collector.env.example /etc/mostro-accounting/collector.env
+    install -o root -g root -m 0640 examples/accounting-exporter.env.example /etc/mostro-accounting/exporter.env
+    install -o root -g root -m 0640 examples/accounting-collector.env.example /etc/mostro-accounting/collector.env
     install -m 0644 systemd/mostro-admin-accounting* /etc/systemd/system/
 
 Place `tls.cert` and `accounting.macaroon` in the credentials directory
 with ownership `root:mostro-accounting` and mode `0640`. Keep the monitor
 out of both the Mostro and accounting groups. The collector's private state
 directory is created by systemd. Root must own the environment files.
-Set the same IANA timezone in both environment files for dashboard and
-accounting boundaries. For custom paths, update the matching systemd
+Set the same IANA timezone in both accounting environment files and in
+`/etc/mostro-admin-monitor/monitor.env` for display and calendar boundaries.
+Create the latter directory and file as root with modes `0755` and `0644`.
+Use `MOSTRO_MONITOR_TIMEZONE=UTC` or another installed IANA timezone.
+Set `ACCOUNTING_EUR_ENABLED=0` in the collector environment to keep all
+monetary reporting in Lightning units and skip the external quote request. For custom paths, update the matching systemd
 path restrictions and confirm permissions using the service identities.
 The monitor's accounting summary path can be overridden with
 `Environment=ACCOUNTING_OUTPUT=/example/path/summary.json`.
@@ -334,8 +318,9 @@ the accounting input or raw Lightning command output.
   counts. Confirm clock synchronization and the reference, amount and fee
   columns. Pending or unverifiable trades contribute no verified revenue.
   A fresh cache takes multiple timer runs to reconcile historical orders.
-- **Service timeout.** Keep the service timeout above RPC budget multiplied
-  by per-call timeout, plus space for SQLite, exporting, and the rate request.
+- **Service timeout.** The collector allows up to 200 seconds for Lightning
+  RPCs per run. The count budget and per-call timeout also apply. Keep
+  `TimeoutStartSec=250` to allow time for feed processing and publication.
 - **Missing EUR values.** Confirm Kraken availability and the clock.
   Verified millisatoshi totals remain visible. The quote lifetime is 15 minutes.
 - **Stale feed.** Check timer status, exporter errors and local permissions.
@@ -348,15 +333,33 @@ the accounting input or raw Lightning command output.
 ## Upgrade and rollback
 
 In staging, preserve the configuration, reference key and monitor database
-in a restricted backup. Stop the monitor and accounting timers and wait for
+in a restricted backup. Stop the monitor, journal and accounting timers and wait for
 active services to finish before replacing modules or taking a database copy.
 Install the new source and units together, reload systemd, validate the exporter,
-then re-enable the timers. Schema 2 accounting feeds require matching exporter,
-collector and monitor versions. Older accounting cache rows are ignored and
-revalidated under the new schema.
+then re-enable the timers. Schema 2 accounting feeds require compatible exporter, collector and monitor
+versions. Changed source records are reconciled again.
 
-For rollback, stop both timers, restore the previous modules, units and
+For rollback, stop the same timers, restore the previous modules, units and
 matching configuration, and reload systemd. Restore the previous monitor
 database only when required for compatibility. Restoring an older queue can
 cause previously delivered notifications to be sent again. Keep archived data
 private and remove obsolete accounting feeds from the active directories.
+
+
+## Synthetic staging
+
+Run the [staging procedure](STAGING.md) on a disposable Linux VM with systemd
+as PID 1. It uses a generated database, synthetic journal messages and local
+transport substitutes. Keep this VM isolated from production services.
+
+### LND CLI response contract
+
+Use `lookupinvoice` with a hex hash. The collector requires a JSON object with
+`state=SETTLED`, `r_hash` in hex or base64, `amt_paid_msat`, and a Unix
+`settle_date`. For historical invoices, `decodepayreq` must yield a hex
+`payment_hash` and `num_msat` (zero for an amountless invoice).
+`trackpayment --json` may yield a stream of JSON objects. The last object
+must contain `status=SUCCEEDED`, the same hex `payment_hash`, `value_msat`
+and `fee_msat`. Integer fields accept decimal strings and JSON integers.
+The fixture checks these shapes. Validate the installed client and server
+pair in staging before enabling accounting.

@@ -71,15 +71,17 @@ def ingest(db, current):
         events.extend(
             ingest_history(db, current, previous)
         )
+        new_completions = []
         for event in events:
             if event.get("event") == "trade_completed":
                 event["success_observed_at"] = current["generated_at"]
+                new_completions.append(event["ref"])
 
         events.extend(
             ingest_journal_notifications(db, current, previous)
         )
 
-        events.extend(ingest_accounting_events(db, current))
+        events.extend(ingest_accounting_events(db, current, new_completions=new_completions))
 
         for event in events:
             db.execute("""

@@ -65,6 +65,7 @@ class Lightning:
     def __init__(self, budget, timeout):
         self.remaining = budget
         self.timeout = timeout
+        self.deadline = time.monotonic() + 200
         self.command = [
             os.getenv("LND_CLI", "/usr/local/bin/lncli"),
             "--rpcserver=" + os.getenv("LND_RPC_SERVER", "127.0.0.1:10009"),
@@ -75,13 +76,16 @@ class Lightning:
     def __call__(self, operation, *args):
         if operation not in {"lookupinvoice", "decodepayreq", "trackpayment"}:
             raise Unverified("Unsupported accounting RPC")
+        remaining_time = self.deadline - time.monotonic()
+        if remaining_time <= 0:
+            self.remaining = 0
         if self.remaining <= 0:
             raise Unverified("RPC budget exhausted")
         self.remaining -= 1
         try:
             process = subprocess.run(
                 [*self.command, operation, *args], capture_output=True,
-                text=True, timeout=self.timeout, check=True,
+                text=True, timeout=min(self.timeout, remaining_time), check=True,
             )
             if operation == "trackpayment":
                 decoder = json.JSONDecoder()
@@ -176,7 +180,9 @@ def eur(msat, price):
 def expected_trade(order):
     amount = integer(order.get("amount"), minimum=1)
     fee = integer(order.get("fee"), maximum=amount - 1)
-    developer = integer(order.get("dev_fee"))
+    developer = integer(order.get("dev_fee"), maximum=2 * fee)
+    if (amount + fee) * 1000 > AMOUNT_MAX:
+        raise Unverified("Escrow exceeds supported range")
     escrow = payment_hash(order.get("escrow"))
     payout = payment_hash(order.get("payout"))
     dev_hash = payment_hash(order.get("developer"))
@@ -201,21 +207,22 @@ def verify_payment(rpc, expected_hash, expected_amount):
     return integer(result.get("fee_msat"))
 
 
-def reconcile(rpc, order, amounts, claims, own_hashes, now):
+def decode_payout(rpc, order):
+    invoice = order.get("invoice")
+    if not isinstance(invoice, str) or not re.fullmatch(r"lnbc[0-9a-z]{10,4096}", invoice.lower()):
+        raise Unverified("Invalid historical invoice")
+    decoded = rpc("decodepayreq", invoice)
+    payout = payment_hash(decoded.get("payment_hash"))
+    if not payout:
+        raise Unverified("Invalid decoded payment hash")
+    return payout, decoded.get("num_msat")
+
+
+def reconcile(rpc, order, amounts, payout, now):
     incoming, outgoing, developer = amounts
     escrow = payment_hash(order["escrow"])
-    payout = payment_hash(order.get("payout"))
     dev_hash = payment_hash(order.get("developer"))
-    if not payout:
-        if not isinstance(order["invoice"], str) or not re.fullmatch(r"lnbc[0-9a-z]{10,4096}", order["invoice"].lower()):
-            raise Unverified("Invalid historical invoice")
-        decoded = rpc("decodepayreq", order["invoice"])
-        payout = payment_hash(decoded.get("payment_hash"))
-        if not payout or integer(decoded.get("num_msat")) not in (0, outgoing):
-            raise Unverified("Invoice mismatch")
     hashes = [entry for entry in (escrow, payout, dev_hash) if entry]
-    if len(set(hashes)) != len(hashes) or any(claims[h] > (h in own_hashes) for h in hashes):
-        raise Unverified("Duplicate payment reference")
     invoice = rpc("lookupinvoice", escrow)
     if (invoice.get("state") != "SETTLED" or invoice_hash(invoice.get("r_hash")) != escrow
             or integer(invoice.get("amt_paid_msat")) != incoming):
@@ -234,6 +241,12 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS verified_v2 (
             ref TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
             hashes TEXT NOT NULL, payload TEXT NOT NULL
+        )
+    """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS decoded_claims (
+            ref TEXT NOT NULL, fingerprint TEXT NOT NULL, hash TEXT NOT NULL,
+            PRIMARY KEY (ref, fingerprint)
         )
     """)
     db.execute("""
@@ -259,17 +272,45 @@ def collect(db, orders, rpc, now):
            for o in orders):
         raise Unverified("Invalid accounting order")
     refs = Counter(o["ref"] for o in orders)
-    cache = {ref: (fp, json.loads(hashes), json.loads(payload))
-             for ref, fp, hashes, payload in db.execute("SELECT * FROM verified_v2")}
+    cache = {}
+    for ref, fp, raw_hashes, raw_payload in db.execute("SELECT * FROM verified_v2"):
+        hashes, payload = json.loads(raw_hashes), json.loads(raw_payload)
+        if (not isinstance(hashes, list) or len(hashes) not in (2, 3)
+                or any(payment_hash(h) != h or h is None for h in hashes)
+                or len(set(hashes)) != len(hashes)
+                or not isinstance(payload, dict)
+                or any(type(payload.get(k)) is not int for k in (*TOTALS, "settled_at"))
+                or payload["net_msat"] != payload["gross_msat"] - payload["developer_msat"] - payload["routing_msat"]
+                or min(payload[k] for k in TOTALS[:-1]) < 0
+                or not 0 < payload["settled_at"] <= now):
+            raise Unverified("Corrupt verification cache")
+        cache[ref] = fp, hashes, payload
     work = {ref: (attempted, retry_at, failures)
             for ref, attempted, retry_at, failures in db.execute("SELECT * FROM work_v2")}
+    decoded = {(ref, fp): h for ref, fp, h in db.execute("SELECT * FROM decoded_claims")}
     claims = Counter()
+    owned = {}
     for order in orders:
-        old = cache.get(order["ref"])
-        claims.update(set(declared_hashes(order)) | (set(old[1]) if old else set()))
+        ref = order["ref"]
+        fp = fingerprint(order)
+        old = cache.get(ref)
+        hashes = set(declared_hashes(order))
+        if old and old[0] == fp:
+            hashes.update(old[1])
+        if (ref, fp) in decoded:
+            h = decoded[ref, fp]
+            if not h or payment_hash(h) != h:
+                raise Unverified("Corrupt decoded claim")
+            hashes.add(h)
+        owned.setdefault(ref, set()).update(hashes)
+        claims.update(hashes)
     for ref, (_, hashes, _) in cache.items():
         if ref not in refs:
             claims.update(hashes)
+    for ref, h in {(ref, h) for (ref, _), h in decoded.items() if ref not in refs}:
+        # A verified cache row already reserves its own hash.
+        if ref not in cache or h not in cache[ref][1]:
+            claims[h] += 1
 
     counts = Counter()
     results = {}
@@ -278,17 +319,30 @@ def collect(db, orders, rpc, now):
         ref = order["ref"]
         old = cache.get(ref)
         fp = fingerprint(order)
-        hashes = set(declared_hashes(order)) | (set(old[1]) if old else set())
-        if refs[ref] != 1 or any(claims[h] != 1 for h in hashes):
+        hashes = owned[ref]
+        payout = payment_hash(order.get("payout"))
+        cached = old and old[0] == fp
+        if refs[ref] != 1 or (
+            (payout or cached or (ref, fp) in decoded)
+            and any(claims[h] != 1 for h in hashes)
+        ):
             counts["duplicate"] += 1
-            continue
-        if old and old[0] == fp:
-            results[ref] = old[2]
             continue
         try:
             amounts = expected_trade(order)
         except Unverified:
             counts["unverifiable_or_pending"] += 1
+            continue
+        if cached:
+            incoming, outgoing, developer = amounts
+            if (old[2]["gross_msat"] != incoming - outgoing
+                    or old[2]["developer_msat"] != developer
+                    or len(old[1]) != 2 + bool(developer)
+                    or old[1][0] != payment_hash(order["escrow"])
+                    or (payout and old[1][1] != payout)
+                    or (developer and old[1][2] != payment_hash(order["developer"]))):
+                raise Unverified("Verification cache disagrees with source")
+            results[ref] = old[2]
             continue
         _, retry_at, failures = work.get(ref, (0, 0, 0))
         if retry_at > now or rpc.remaining < 2 + int(not payment_hash(order.get("payout"))) + bool(amounts[2]):
@@ -296,7 +350,23 @@ def collect(db, orders, rpc, now):
             continue
         sequence += 1
         try:
-            verified_hashes, result = reconcile(rpc, order, amounts, claims, hashes, now)
+            if not payout:
+                payout, decoded_amount = decode_payout(rpc, order)
+                if payout not in hashes:
+                    claims[payout] += 1
+                    hashes.add(payout)
+                db.execute("INSERT OR REPLACE INTO decoded_claims VALUES (?, ?, ?)",
+                           (ref, fp, payout))
+                if integer(decoded_amount) not in (0, amounts[1]):
+                    raise Unverified("Invoice mismatch")
+            legs = [payment_hash(order["escrow"]), payout]
+            if amounts[2]:
+                legs.append(payment_hash(order["developer"]))
+            if len(set(legs)) != len(legs) or any(claims[h] != 1 for h in legs):
+                counts["duplicate"] += 1
+                db.commit()
+                continue
+            verified_hashes, result = reconcile(rpc, order, amounts, payout, now)
         except Unverified:
             failures = min(failures + 1, 10)
             retry_at = now + min(1800, 15 * 2 ** failures)
@@ -305,11 +375,14 @@ def collect(db, orders, rpc, now):
             retry_at = failures = 0
             db.execute("INSERT OR REPLACE INTO verified_v2 VALUES (?, ?, ?, ?)",
                        (ref, fp, json.dumps(verified_hashes), json.dumps(result)))
-            claims.update(set(verified_hashes) - hashes)
             results[ref] = result
         db.execute("INSERT OR REPLACE INTO work_v2 VALUES (?, ?, ?, ?)",
                    (ref, sequence, retry_at, failures))
         db.commit()
+    for ref in list(results):
+        if any(claims[h] > 1 for h in owned[ref]):
+            del results[ref]
+            counts["duplicate"] += 1
     return results, dict(counts)
 
 
@@ -342,7 +415,7 @@ def main():
         tz = ZoneInfo(os.getenv("MOSTRO_MONITOR_TIMEZONE", "UTC"))
         with closing(sqlite3.connect(STATE / "accounting.db", timeout=5)) as db:
             results, counts = collect(db, feed["orders"], Lightning(budget, timeout), int(now.timestamp()))
-        rate = exchange_rate(STATE / "rate.json", time.time())
+        rate = exchange_rate(STATE / "rate.json", time.time()) if os.getenv("ACCOUNTING_EUR_ENABLED", "1") == "1" else None
         atomic_json(OUTPUT, {
             "schema": 2, "generated_at": datetime.now(timezone.utc).isoformat(),
             "completed": len(feed["orders"]), "reconciled": len(results),

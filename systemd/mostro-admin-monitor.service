@@ -9,6 +9,7 @@ Wants=network-online.target
 Type=oneshot
 User=mostro-monitor
 Group=mostro-monitor
+EnvironmentFile=-/etc/mostro-admin-monitor/monitor.env
 WorkingDirectory=/opt/mostro-admin-monitor
 UMask=0077
 ExecStart=/usr/bin/python3 -B /opt/mostro-admin-monitor/runner.py --send

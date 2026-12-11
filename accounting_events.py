@@ -12,6 +12,7 @@ SOURCE = Path(
 )
 
 def initialize_accounting_events(db):
+    db.execute("CREATE TABLE IF NOT EXISTS accounting_live (ref TEXT PRIMARY KEY)")
     db.execute("""
         CREATE TABLE IF NOT EXISTS accounting_seen (
             ref TEXT PRIMARY KEY
@@ -24,7 +25,11 @@ def initialize_accounting_events(db):
         )
     """)
 
-def ingest_accounting_events(db, current, path=SOURCE):
+def ingest_accounting_events(db, current, path=SOURCE, *, new_completions=()):
+    db.executemany("""
+        INSERT OR IGNORE INTO accounting_live(ref)
+        SELECT ? WHERE NOT EXISTS (SELECT 1 FROM accounting_initialized)
+    """, [(ref,) for ref in new_completions])
     try:
         data = json.loads(path.read_text())
 
@@ -91,6 +96,8 @@ def ingest_accounting_events(db, current, path=SOURCE):
             }
         )
 
+        historical.difference_update(ref for (ref,) in db.execute("SELECT ref FROM accounting_live"))
+
         db.executemany("""
             INSERT OR IGNORE INTO accounting_seen(ref)
             VALUES (?)
@@ -99,8 +106,8 @@ def ingest_accounting_events(db, current, path=SOURCE):
         db.execute("""
             INSERT INTO accounting_initialized VALUES (1)
         """)
+        db.execute("DELETE FROM accounting_live")
 
-        return []
 
     events = []
     rate = data.get("rate")

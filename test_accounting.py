@@ -122,6 +122,36 @@ class ReconciliationTests(unittest.TestCase):
         self.assertIn(o["ref"], results)
         self.assertEqual(node.remaining, 0)
 
+    def test_late_decoded_collision_invalidates_cached_or_current_result(self):
+        explicit, historical = order(1, 0), order(2, 0)
+        historical["payout"] = None
+        historical["invoice"] = "lnbc" + "z" * 20
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse), sqlite3.connect(":memory:") as db:
+                node = MockNode([explicit, historical])
+                node.replies[historical["invoice"]] = {
+                    "payment_hash": explicit["payout"], "num_msat": "975000",
+                }
+                orders = [historical, explicit] if reverse else [explicit, historical]
+                self.assertEqual(a.collect(db, orders, node, NOW), ({}, {"duplicate": 2}))
+                self.assertEqual(
+                    a.collect(db, orders, MockNode([]), NOW + 1),
+                    ({}, {"duplicate": 2}),
+                )
+
+    def test_invalid_cached_totals_fail_closed(self):
+        o = order(1, 0)
+        a.collect(self.db, [o], MockNode([o]), NOW)
+        self.db.execute("UPDATE verified_v2 SET payload = ?", ('{"gross_msat":0}',))
+        with self.assertRaisesRegex(a.Unverified, "Corrupt verification cache"):
+            a.collect(self.db, [o], MockNode([]), NOW)
+
+    def test_developer_obligation_cannot_exceed_gross_fee(self):
+        o = order(1, 51)
+        node = MockNode([o])
+        self.assertEqual(a.collect(self.db, [o], node, NOW), ({}, {"unverifiable_or_pending": 1}))
+        self.assertEqual(node.calls, [])
+
     def test_corrupt_database_does_not_publish(self):
         invalid = Path(self.temp.name) / "invalid.db"
         invalid.write_bytes(b"synthetic corrupt SQLite")
@@ -141,6 +171,48 @@ class TransportAndReportingTests(unittest.TestCase):
         with self.assertRaises(a.Unverified):
             rpc("lookupinvoice", "synthetic")
         self.assertEqual(command.call_count, 1)
+
+    @patch("accounting.subprocess.run")
+    @patch("accounting.time.monotonic")
+    def test_rpc_batch_deadline_bounds_the_last_call(self, monotonic, command):
+        monotonic.side_effect = [0, 199, 200]
+        command.return_value.stdout = "{}"
+        rpc = a.Lightning(4, 5)
+        self.assertEqual(rpc("lookupinvoice", "synthetic"), {})
+        self.assertEqual(command.call_args.kwargs["timeout"], 1)
+        with self.assertRaises(a.Unverified):
+            rpc("lookupinvoice", "synthetic")
+        self.assertEqual(command.call_count, 1)
+
+    @patch("accounting.subprocess.run")
+    def test_trackpayment_uses_final_stream_record(self, command):
+        command.return_value.stdout = '{"status":"IN_FLIGHT"}\n{"status":"SUCCEEDED"}'
+        self.assertEqual(a.Lightning(4, 5)("trackpayment", "--json", "synthetic"),
+                         {"status": "SUCCEEDED"})
+
+    def test_completion_during_startup_survives_reopening_queue(self):
+        live, historical = order(1)["ref"], order(2)["ref"]
+        tracked = {"tracked_orders": {ref: {"status": "success"} for ref in (live, historical)}}
+        now = datetime.now(timezone.utc)
+        trade = dict(gross_msat=5, developer_msat=1, routing_msat=1, net_msat=3,
+                     settled_at=int(now.timestamp()))
+        with tempfile.TemporaryDirectory() as directory:
+            path, queue = Path(directory) / "summary.json", Path(directory) / "queue.db"
+            db = sqlite3.connect(queue)
+            initialize_accounting_events(db)
+            self.assertEqual(ingest_accounting_events(db, tracked, path, new_completions=[live]), [])
+            db.commit()
+            db.close()
+            a.atomic_json(path, dict(schema=2, generated_at=now.isoformat(), reconciled=2,
+                                    trades={live: trade, historical: trade}))
+            db = sqlite3.connect(queue)
+            events = ingest_accounting_events(db, tracked, path)
+            self.assertEqual([event["ref"] for event in events], [live])
+            db.commit()
+            db.close()
+            db = sqlite3.connect(queue)
+            self.assertEqual(ingest_accounting_events(db, tracked, path), [])
+            db.close()
 
     @patch("accounting.urllib.request.urlopen", side_effect=OSError)
     def test_rate_fallback_rejects_invalid_or_stale_rate(self, _):

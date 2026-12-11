@@ -4,7 +4,8 @@
 
 | Version | Status |
 |---------|--------|
-| 0.1.x | Experimental / early release |
+| 0.3.0 RC | Current release candidate for staging and security review |
+| 0.1.x | Historical preview |
 
 ## Security Architecture
 
@@ -18,7 +19,7 @@ and data minimization.
 - Sanitization of payment method labels.
 - Private Telegram destination verification.
 - Restrictive runtime file permissions.
-- No direct Lightning wallet access by the monitoring application.
+- The Telegram monitor receives aggregate Lightning results and uses no LND credentials.
 
 ## Privacy Considerations
 
