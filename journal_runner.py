@@ -7,6 +7,7 @@ from pathlib import Path
 from journal_collector import collect
 from journal_store import connect
 from journal_feed import publish
+from accounting_ledger import publish as publish_references
 
 BASE = Path("/opt/mostro-admin-monitor")
 STATE = Path("/var/lib/mostro-admin-journal")
@@ -25,6 +26,9 @@ def main():
 
     try:
         result["published"] = publish(db, FEED)
+        references=Path(os.getenv("ACCOUNTING_REFERENCE_FEED", "/var/lib/mostro-accounting-input/journal-refs.json"))
+        if references.parent.is_dir():
+            result["accounting_references"] = publish_references(db,references)
     finally:
         db.close()
 

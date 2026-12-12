@@ -20,5 +20,5 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX
-ReadWritePaths=/var/lib/mostro-admin-journal-feed
+ReadWritePaths=/var/lib/mostro-admin-journal-feed -/var/lib/mostro-accounting-input
 TimeoutStartSec=150

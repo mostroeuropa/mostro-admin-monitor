@@ -363,3 +363,46 @@ must contain `status=SUCCEEDED`, the same hex `payment_hash`, `value_msat`
 and `fee_msat`. Integer fields accept decimal strings and JSON integers.
 The fixture checks these shapes. Validate the installed client and server
 pair in staging before enabling accounting.
+
+## Upgrading durable accounting capture
+
+Back up the application, unit overrides, private feeds and consistent SQLite
+copies before upgrading. Pause only the private monitor/accounting/journal
+timers and let their current jobs finish. Do not stop or change Mostro or LND.
+Install all Python modules together, including `accounting_ledger.py`, and the
+updated journal unit. Keep the existing reference key and least-privilege
+accounting credential. Run the entire synthetic suite before deployment.
+
+The private accounting input directory must remain owned by the exporter,
+setgid to the accounting group, mode 2750. It contains the private
+`payout-observations.db` and `journal-refs.json`; these are mode 0640 and must
+not be readable by the Telegram monitor or public bridge. The root collector's
+journal DB remains private. The journal unit permits writing only its existing
+feed and the optional accounting input directory. A missing optional directory
+is skipped. For custom paths, set `ACCOUNTING_REFERENCE_FEED` on the journal
+service to `journal-refs.json` in the same directory as `ACCOUNTING_INPUT` and
+adjust that service's `ReadWritePaths` narrowly. No additional LND permissions
+or payment-list API are needed.
+
+Database migrations are additive and automatic. Existing verified accounting
+is revalidated when its evidence changes. `completed: false` input records are
+capture-only; completed totals and schema-2 summary semantics remain unchanged.
+Restart the scoped services, enable their original timers, and verify database
+integrity, fresh summaries and delivery receipts over subsequent cycles.
+
+### Explicit historical recovery
+
+Use `tools/backfill_accounting.py --help` from the reviewed checkout. Stop the
+private journal, accounting and monitor timers, wait for their jobs to finish,
+and make consistent backups first. Supply the initialized private journal DB,
+initialized notification DB, reference-key file and explicit journal time bounds
+with `--journal-db`, `--queue-db`, `--reference-key`, `--since`, `--until`, and
+`--suppress-history`. The tool refuses unrelated databases, prints counts only,
+commits historical notification suppression before importing references, and
+never resets the normal journal cursor. Do not point it at the Mostro database.
+The ordinary collectors then publish and independently verify the recovered
+candidates on LND; an absent or ambiguous association remains unresolved.
+There is no amount/time heuristic and no fresh Lightning Address invoice.
+
+Do not restore an older notification DB blindly after real delivery: doing so
+can erase deduplication evidence. Reconcile receipts before any such rollback.

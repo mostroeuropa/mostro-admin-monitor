@@ -1,6 +1,7 @@
 from contextlib import closing
 import os
 import sqlite3
+import re
 from pathlib import Path
 from datetime import datetime, timezone
 from exporter import reference
@@ -23,9 +24,9 @@ def main():
             SELECT id, hash, buyer_invoice,
                    payout_payment_hash,
                    dev_fee_payment_hash,
-                   amount, fee, dev_fee, dev_fee_paid
+                   amount, fee, dev_fee, dev_fee_paid, status
             FROM orders
-            WHERE status IN ('success','completed-by-admin')
+            WHERE status NOT IN ('canceled','canceled-by-admin','cooperatively-canceled','expired')
         """).fetchall()
 
     orders = []
@@ -47,7 +48,17 @@ def main():
             "fee": row["fee"],
             "dev_fee": row["dev_fee"],
             "dev_paid": row["dev_fee_paid"],
+            "completed": row["status"] in ("success", "completed-by-admin"),
         })
+
+    observations=TARGET.parent / "payout-observations.db"
+    with closing(sqlite3.connect(observations)) as ledger, ledger:
+        ledger.execute("CREATE TABLE IF NOT EXISTS observed_payouts(ref TEXT NOT NULL,payment_hash TEXT NOT NULL,PRIMARY KEY(ref,payment_hash))")
+        for order in orders:
+            h=order.get("payout")
+            if isinstance(h,str) and re.fullmatch(r"[0-9a-fA-F]{64}",h):
+                ledger.execute("INSERT OR IGNORE INTO observed_payouts VALUES(?,?)",(order["ref"],h.lower()))
+    os.chmod(observations,0o640)
 
     atomic_json(TARGET, {
         "schema": 2,

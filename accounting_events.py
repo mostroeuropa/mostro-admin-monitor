@@ -13,6 +13,10 @@ SOURCE = Path(
 
 def initialize_accounting_events(db):
     db.execute("CREATE TABLE IF NOT EXISTS accounting_live (ref TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE IF NOT EXISTS accounting_suppressed(ref TEXT PRIMARY KEY,reason TEXT NOT NULL,created_at TEXT NOT NULL)")
+    db.execute("""CREATE TABLE IF NOT EXISTS accounting_deliveries(
+        notification_id INTEGER PRIMARY KEY,ref TEXT NOT NULL UNIQUE,
+        state TEXT NOT NULL,telegram_message_id INTEGER,claimed_at TEXT NOT NULL)""")
     db.execute("""
         CREATE TABLE IF NOT EXISTS accounting_seen (
             ref TEXT PRIMARY KEY
@@ -121,6 +125,9 @@ def ingest_accounting_events(db, current, path=SOURCE, *, new_completions=()):
         }:
             continue
 
+        if db.execute("SELECT 1 FROM accounting_suppressed WHERE ref=?",(ref,)).fetchone():
+            db.execute("INSERT OR IGNORE INTO accounting_seen VALUES(?)",(ref,))
+            continue
         inserted = db.execute("""
             INSERT OR IGNORE INTO accounting_seen(ref)
             VALUES (?)

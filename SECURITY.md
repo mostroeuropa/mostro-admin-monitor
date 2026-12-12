@@ -72,3 +72,26 @@ credential files to issue reports. They can identify activity even with
 order identifiers pseudonymized. Share a synthetic reproducer and redact
 deployment-specific details. Do not commit environment overrides, captured
 invoices or real payment hashes.
+
+## Private evidence and delivery boundaries
+
+The observation and journal-reference ledgers contain sensitive payment
+identifiers. Keep them private to their capture/verification roles, retain them
+for the required audit lifetime, and never publish them or operational recovery
+exceptions in this repository. Only pseudonymous, verified economic totals may
+reach the private monitor. Journal statements are candidate evidence, not proof
+of payment: LND must independently confirm hashes, final status, amounts and
+fees. A failed or in-flight candidate cannot become a successful payout.
+
+The journal closes the operational-marker race asynchronously. Acquire its
+evidence before journal rotation; missing evidence must remain unresolved.
+The collector retains references after acquisition and does not prune them on
+success. Its additional writable path is the restricted accounting input
+folder, not the source database or credential directories. No broader macaroon
+or operational credential is required.
+
+Accounting sends have durable claims and receipts. For an uncertain network
+outcome, inspect the private delivery ledger and recipient evidence before
+unblocking that one notification. Never clear deduplication state merely to
+force a resend. This favors avoiding duplicate financial alerts over silent
+automatic retries. Suppression for historical imports must be explicit.

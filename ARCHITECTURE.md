@@ -24,11 +24,22 @@ A positive developer obligation must fit within the gross fee. A zero
 obligation uses no developer payment unless the record contains a
 conflicting hash, in which case the trade remains unverified.
 
-Recorded payout hashes take precedence. A stored BOLT11 request can supply a
-missing payout hash via LND decoding. Historical Lightning Addresses are
-never resolved. Duplicate references and known hash collisions are held out
-of the totals. An invoice whose hash cannot be decoded within the current
-budget may reveal a conflict only in a later cycle.
+Payout markers are observations, not a permanent accounting identity. The
+exporter captures them for active and completed orders in a private observation
+ledger before publishing its feed. The journal collector also stores exact
+order-linked terminal references in its private database in the cursor
+transaction. It publishes these references only to the restricted accounting
+input directory, never to the sanitized event feed.
+
+The accounting worker retains all candidates independently of marker removal.
+Stored BOLT11 can supply a missing reference via read-only decoding. Lightning
+Addresses are never resolved for reconciliation. With multiple candidates, all
+must be terminal and exactly one must be independently successful with the
+expected amount. Failed candidates contribute no successful payout. Unknown
+states, multiple successes and cross-order/role collisions fail closed.
+Historical verified ownership remains reserved even when an order disappears
+from the input. New evidence invalidates incompatible cached verification and
+re-arms stale backoff; the RC fairness and RPC limits remain in force.
 
 SQLite records verified results and retry position. Each RPC consumes one
 budget unit, including failed and timed-out requests. A 200-second elapsed
@@ -50,6 +61,9 @@ The test suite uses synthetic inputs and mock transports. Supported database
 columns and CLI responses must be verified in staging for each deployment.
 The monitor has no payment RPCs. It records observed completions while
 awaiting the first accounting feed, so those completions can notify when
-reconciliation catches up. Telegram delivery uses a durable queue;
-a crash between remote delivery and local acknowledgement can duplicate a
-message because Telegram does not expose an idempotency key for bot sends.
+reconciliation catches up. Accounting delivery uses a durable pre-send claim, an event uniqueness guard
+and the returned Telegram message receipt. An uncertain result is held instead
+of retried blindly, and held claims do not starve other notifications. Telegram
+has no bot-send idempotency key: this is fail-closed at-most-once automatic
+accounting delivery, not a promise of exactly-once delivery after every network
+failure. Other notification types retain their existing delivery behavior.

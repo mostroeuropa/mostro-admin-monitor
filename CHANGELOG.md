@@ -14,3 +14,18 @@
 ## 0.1.0
 
 - Initial private monitor, database export, journal collection and Telegram dashboard.
+
+### v0.3.0 review updates
+
+- Preserve the release candidate's strict amount/hash checks, zero developer
+  fee support, integer accounting, elapsed/RPC budgets, fair persisted retries,
+  stale-quote rejection, timezone-aware periods and live startup baseline.
+- Capture private payout observations and terminal journal evidence durably;
+  recover Lightning Address payouts without resolving new invoices.
+- Verify exactly one successful candidate and reject conflicting ownership;
+  retain failed candidates without treating them as successful payments.
+- Add durable accounting delivery claims, receipts, historical suppression and
+  uncertainty handling that does not starve other alerts.
+- Add the 23 synthetic production-regression equivalents to the full RC suite.
+- Provide an explicit, private-only historical backfill tool; never backfill
+  accounting notifications silently.

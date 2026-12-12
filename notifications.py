@@ -5,6 +5,7 @@ from datetime import datetime
 from trade_details import TZ, format_duration
 import urllib.parse
 import urllib.request
+import urllib.error
 from monitor import BASE, load_env
 from queue_store import pending, mark_delivered
 
@@ -190,9 +191,34 @@ def deliver_pending(db):
             mode=telegram.mode,
         )
 
-        telegram.send(text)
-
-        mark_delivered(db, row["id"])
+        if event.get("event") == "accounting_reconciled":
+            # Durable claim before external I/O. A crash/unknown transport result
+            # must never cause an automatic duplicate accounting notification.
+            with db:
+                claimed = db.execute("""INSERT OR IGNORE INTO accounting_deliveries
+                    (notification_id,ref,state,claimed_at) VALUES(?,?,?,?)""",
+                    (row["id"],event["ref"],"sending",datetime.now().isoformat())).rowcount
+            if not claimed:
+                continue
+            try:
+                receipt = telegram.send(text)
+            except BaseException as exc:
+                with db:
+                    if isinstance(exc, urllib.error.HTTPError) and exc.code in (400,401,403,404,429):
+                        db.execute("DELETE FROM accounting_deliveries WHERE notification_id=?",(row["id"],))
+                    else:
+                        db.execute("UPDATE accounting_deliveries SET state='uncertain' WHERE notification_id=?",(row["id"],))
+                raise
+            if not isinstance(receipt,dict) or not isinstance(receipt.get("message_id"),int):
+                with db:
+                    db.execute("UPDATE accounting_deliveries SET state='uncertain' WHERE notification_id=?",(row["id"],))
+                raise RuntimeError("Accounting delivery requires receipt verification")
+            with db:
+                db.execute("UPDATE notifications SET delivered_at=datetime('now') WHERE id=?",(row["id"],))
+                db.execute("UPDATE accounting_deliveries SET state='delivered',telegram_message_id=? WHERE notification_id=?",(receipt["message_id"],row["id"]))
+        else:
+            telegram.send(text)
+            mark_delivered(db, row["id"])
         delivered += 1
 
     return delivered

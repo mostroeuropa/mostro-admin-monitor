@@ -42,6 +42,9 @@ def connect(path=DB):
 
     initialize(db)
     initialize_accounting_events(db)
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS accounting_notification_once
+        ON notifications(json_extract(payload,'$.ref'))
+        WHERE json_extract(payload,'$.event')='accounting_reconciled'""")
     initialize_journal_notifications(db)
     db.commit()
     return db
@@ -114,6 +117,7 @@ def pending(db, limit=20):
         SELECT id, payload, created_at
         FROM notifications
         WHERE delivered_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM accounting_deliveries d WHERE d.notification_id=notifications.id)
         ORDER BY id
         LIMIT ?
     """, (limit,)).fetchall()

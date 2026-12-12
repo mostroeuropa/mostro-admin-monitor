@@ -48,3 +48,15 @@ local acknowledgement can resend a notification.
 
 Report issues using synthetic inputs. Keep production logs, snapshots,
 invoices, payment hashes and credentials private.
+
+## Durable accounting references
+
+Accounting preserves observed payout markers and exact order-linked journal
+references in private SQLite ledgers. Lightning Address trades can reconcile
+after their operational marker disappears, without requesting a new invoice.
+Only independently verified LND success is counted; failed retries, unknown
+states and ambiguous associations are excluded. Accounting notifications have
+persistent claims and Telegram receipts rather than blind resend after a crash.
+See [ARCHITECTURE](ARCHITECTURE.md), [INSTALL](INSTALL.md) and [SECURITY](SECURITY.md).
+All regression fixtures are generated synthetic data; no deployment snapshots
+or operator-specific recovery exceptions are included.
