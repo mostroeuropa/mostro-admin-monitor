@@ -8,6 +8,7 @@ Requisite=mostro.service
 Type=oneshot
 User=mostro
 Group=mostro
+EnvironmentFile=-/etc/mostro-accounting/exporter.env
 UMask=0027
 ExecStart=/usr/bin/python3 -B /opt/mostro-admin-monitor/export_snapshot.py
 TimeoutStartSec=30

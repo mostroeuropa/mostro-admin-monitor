@@ -2,10 +2,11 @@
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import os
 from decimal import Decimal
 from payment_methods import sanitize_payment_method
 
-TZ = ZoneInfo("UTC")
+TZ = ZoneInfo(os.getenv("MOSTRO_MONITOR_TIMEZONE", "UTC"))
 
 COMPLETED = {"success", "completed-by-admin"}
 

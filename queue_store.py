@@ -3,8 +3,13 @@
 import os
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from events import detect_events
+from accounting_events import (
+    initialize_accounting_events,
+    ingest_accounting_events,
+)
 from journal_notifications import (
     initialize_journal_notifications,
     ingest_journal_notifications,
@@ -36,6 +41,10 @@ def connect(path=DB):
     """)
 
     initialize(db)
+    initialize_accounting_events(db)
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS accounting_notification_once
+        ON notifications(json_extract(payload,'$.ref'))
+        WHERE json_extract(payload,'$.event')='accounting_reconciled'""")
     initialize_journal_notifications(db)
     db.commit()
     return db
@@ -55,19 +64,27 @@ def ingest(db, current):
 
         previous = json.loads(row["payload"]) if row else None
 
-        if previous and (
-            current["generated_at"] < previous["generated_at"]
-        ):
+        observed = datetime.fromisoformat(current["generated_at"])
+        if observed.utcoffset() is None:
+            raise ValueError("Missing snapshot timezone")
+        if previous and observed < datetime.fromisoformat(previous["generated_at"]):
             raise ValueError("Outdated snapshot")
 
         events = detect_events(previous, current)
         events.extend(
             ingest_history(db, current, previous)
         )
+        new_completions = []
+        for event in events:
+            if event.get("event") == "trade_completed":
+                event["success_observed_at"] = current["generated_at"]
+                new_completions.append(event["ref"])
 
         events.extend(
             ingest_journal_notifications(db, current, previous)
         )
+
+        events.extend(ingest_accounting_events(db, current, new_completions=new_completions))
 
         for event in events:
             db.execute("""
@@ -100,6 +117,7 @@ def pending(db, limit=20):
         SELECT id, payload, created_at
         FROM notifications
         WHERE delivered_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM accounting_deliveries d WHERE d.notification_id=notifications.id)
         ORDER BY id
         LIMIT ?
     """, (limit,)).fetchall()

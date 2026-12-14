@@ -4,6 +4,7 @@ import json
 import sqlite3
 
 from journal_adapter import parse_json_line
+import accounting_ledger
 
 
 def connect(path):
@@ -34,6 +35,7 @@ def connect(path):
             ON journal_events(event_type, timestamp_us);
     """)
 
+    accounting_ledger.initialize(db)
     db.commit()
     return db
 
@@ -76,6 +78,7 @@ def ingest(db, lines, key):
                 counts["invalid"] += 1
                 raise ValueError("Invalid journal record")
 
+            accounting_ledger.ingest_line(db,line,key)
             event = record["event"]
 
             if event:

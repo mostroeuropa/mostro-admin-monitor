@@ -4,7 +4,8 @@
 
 | Version | Status |
 |---------|--------|
-| 0.1.x | Experimental / early release |
+| 0.3.0 RC | Current release candidate for staging and security review |
+| 0.1.x | Historical preview |
 
 ## Security Architecture
 
@@ -18,7 +19,7 @@ and data minimization.
 - Sanitization of payment method labels.
 - Private Telegram destination verification.
 - Restrictive runtime file permissions.
-- No direct Lightning wallet access by the monitoring application.
+- The Telegram monitor receives aggregate Lightning results and uses no LND credentials.
 
 ## Privacy Considerations
 
@@ -57,3 +58,59 @@ It has not undergone an independent security audit.
 
 Operators are responsible for reviewing and securing their
 deployment before using it in production.
+
+## Accounting boundary
+
+The optional collector requires a dedicated system user and macaroon with
+only LookupInvoice, DecodePayReq and TrackPaymentV2. Keep accounting inputs,
+credentials and cached state unreadable by the Telegram monitor. Restrict
+network access to the configured LND endpoint and Kraken as appropriate for
+the installation. The monitor separately requires Telegram connectivity.
+
+Never attach raw snapshots, account feeds, journals, node output or
+credential files to issue reports. They can identify activity even with
+order identifiers pseudonymized. Share a synthetic reproducer and redact
+deployment-specific details. Do not commit environment overrides, captured
+invoices or real payment hashes.
+
+## Private evidence and delivery boundaries
+
+The observation and journal-reference ledgers contain sensitive payment
+identifiers. Keep them private to their capture/verification roles, retain them
+for the required audit lifetime, and never publish them or operational recovery
+exceptions in this repository. Only pseudonymous, verified economic totals may
+reach the private monitor. Journal statements are candidate evidence, not proof
+of payment: LND must independently confirm hashes, final status, amounts and
+fees. A failed or in-flight candidate cannot become a successful payout.
+
+The journal closes the operational-marker race asynchronously. Acquire its
+evidence before journal rotation; missing evidence must remain unresolved.
+The collector retains references after acquisition and does not prune them on
+success. Its additional writable path is the restricted accounting input
+folder, not the source database or credential directories. No broader macaroon
+or operational credential is required.
+
+Accounting sends have durable claims and receipts. For an uncertain network
+outcome, inspect the private delivery ledger and recipient evidence before
+unblocking that one notification. Never clear deduplication state merely to
+force a resend. This favors avoiding duplicate financial alerts over silent
+automatic retries. Suppression for historical imports must be explicit.
+
+## LND incident evidence
+
+LND incident notifications are derived from recognized
+Mostro journal messages, not independent node probes.
+
+They do not establish the root cause of connectivity failures
+or prove that the Lightning node process has stopped.
+
+Recovery is based on explicit synchronization evidence.
+Missing journal data must not be interpreted as recovery.
+
+The incident tracker does not request additional Lightning
+credentials or payment permissions. Its persisted state
+contains operational incident metadata.
+
+Operational notifications retain the monitor's existing
+delivery semantics; exactly-once Telegram delivery is
+not guaranteed.

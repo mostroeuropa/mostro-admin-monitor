@@ -1,0 +1,28 @@
+[Unit]
+Description=Mostro read-only Lightning accounting collector
+Requires=mostro-admin-accounting-exporter.service
+After=mostro-admin-accounting-exporter.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mostro-accounting
+Group=mostro-accounting
+EnvironmentFile=-/etc/mostro-accounting/collector.env
+ExecStart=/usr/bin/python3 -B /opt/mostro-admin-monitor/accounting.py
+UMask=0077
+TimeoutStartSec=250
+StateDirectory=mostro-accounting
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/mostro-accounting-output
+InaccessiblePaths=-/opt/mostro -/opt/mostro-admin-monitor/reference.key -/var/lib/mostro-admin-monitor
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

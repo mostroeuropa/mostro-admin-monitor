@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 
 import json
+import os
 import hmac
 import hashlib
 from pathlib import Path
@@ -15,8 +16,8 @@ from trade_details import (
     build_trade_details,
 )
 
-DB = "file:/opt/mostro/mostro.db?mode=ro"
-TZ = ZoneInfo("UTC")
+DB = Path(os.getenv("MOSTRO_DB", "/opt/mostro/mostro.db")).resolve().as_uri() + "?mode=ro"
+TZ = ZoneInfo(os.getenv("MOSTRO_MONITOR_TIMEZONE", "UTC"))
 
 AVAILABLE = {
     "pending",
@@ -75,7 +76,7 @@ def reference(key, domain, raw_id):
 def collect():
     now = datetime.now(TZ)
     key = Path(
-        "/opt/mostro-admin-monitor/reference.key"
+        os.getenv("MOSTRO_REFERENCE_KEY", "/opt/mostro-admin-monitor/reference.key")
     ).read_bytes()
 
     if len(key) != 32:

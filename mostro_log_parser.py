@@ -117,9 +117,34 @@ def parse_line(line, key):
 
         return result
 
+    if module == "mostrod::app::health::lnd_sync":
+        event = None
+
+        if re.fullmatch(
+            r"LND did not answer GetInfo; outgoing payments wait after \d+s",
+            message,
+        ):
+            event = "lnd_rpc_failure"
+
+        elif message == "LND answers GetInfo again":
+            event = "lnd_rpc_restored"
+
+        elif re.fullmatch(
+            r"LND is synced to chain again \(block height (?:Some\(\d+\)|None)\)",
+            message,
+        ):
+            event = "lnd_sync_restored"
+
+        if event:
+            return {
+                "event": event,
+                "timestamp": dt.isoformat(),
+                "source": "mostro_journal",
+            }
+
     if module == "mostrod::scheduler":
         match = re.fullmatch(
-            r"Skipping (bond payout|dev fee) cycle: "
+            r"Skipping (bond payout cycle|dev fee cycle|failed payment retries): "
             r"LND is not synced to chain or not reachable",
             message,
         )
@@ -127,7 +152,7 @@ def parse_line(line, key):
         if match:
             return {
                 "event": "lnd_unavailable",
-                "cycle": match.group(1),
+                "cycle": match.group(1).removesuffix(" cycle"),
                 "timestamp": dt.isoformat(),
                 "source": "mostro_journal",
             }

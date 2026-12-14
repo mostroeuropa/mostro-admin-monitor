@@ -1,4 +1,4 @@
-name: Python tests
+name: Release verification
 
 on: [push, pull_request]
 
@@ -8,9 +8,31 @@ permissions:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - run: python -B -m unittest -v
+          python-version: ${{ matrix.python }}
+      - run: python -B -m unittest discover -v
+      - run: python -B tools/audit_release.py
+      - name: Validate systemd units against a synthetic dependency
+        run: |
+          stage=$(mktemp -d)
+          cp systemd/* "$stage/"
+          printf '[Service]\nExecStart=/usr/bin/true\n' > "$stage/mostro.service"
+          systemd-analyze verify "$stage"/mostro-admin-*
+      - name: Run synthetic installation with systemd
+        if: matrix.python == '3.12'
+        run: sudo bash tools/check_systemd.sh
+      - name: Report synthetic systemd unit status
+        if: failure() && matrix.python == '3.12'
+        run: |
+          systemctl list-units 'mostro-admin-*' --all
+          sudo journalctl --no-pager -n 15 -u 'mostro-admin-*'

@@ -1,8 +1,11 @@
 #!/usr/bin/python3
 
 import json
+from datetime import datetime
+from trade_details import TZ, format_duration
 import urllib.parse
 import urllib.request
+import urllib.error
 from monitor import BASE, load_env
 from queue_store import pending, mark_delivered
 
@@ -26,8 +29,10 @@ from journal_notifications import (
     TITLES as JOURNAL_TITLES, journal_lines
 )
 TITLES.update(JOURNAL_TITLES)
+TITLES["accounting_reconciled"] = "💰 TRADE REVENUE RECONCILED"
+from accounting_events import render_accounting_event
 
-def render_notification(event, timestamp):
+def render_notification(event, timestamp, mode="detailed"):
 
     title = (
         "🔓 ESCROW RELEASED"
@@ -58,10 +63,12 @@ def render_notification(event, timestamp):
     if isinstance(amount, int) and amount > 0:
         lines.append(f"⚡ {amount:,} sats")
 
+    dt = datetime.fromisoformat(timestamp)
+    detected = dt.astimezone(TZ).strftime("%Y-%m-%d %H:%M:%S %Z") if dt.utcoffset() is not None else timestamp + " (timezone unknown)"
     lines.extend([
         "",
         f"Trade ref: {event['ref'][:12]}",
-        f"Detected: {timestamp[:19].replace('T', ' ')}",
+        f"Detected: {detected}",
         "",
         "🔒 Admin only",
     ])
@@ -70,8 +77,21 @@ def render_notification(event, timestamp):
         minutes = event["elapsed_seconds"] // 60
         lines.append(f"Payout waiting: {minutes} minutes")
 
+    if event["event"] == "accounting_reconciled":
+        lines.append(render_accounting_event(event))
+        return "\n".join(lines)
+
     lines.extend(journal_lines(event))
-    extra = render_details(event)
+    if mode == "compact" and event["event"] in {"trade_started", "escrow_locked", "fiat_sent", "escrow_released"}:
+        details = event.get("details") or {}
+        lines.append("Status: " + str(details.get("status") or event.get("status") or "N/A"))
+        durations = details.get("durations") or {}
+        for key, label in (("take_to_escrow", "Time to escrow"), ("escrow_to_release", "Escrow to release")):
+            if durations.get(key) is not None:
+                lines.append(label + ": " + format_duration(durations[key]))
+        extra = ""
+    else:
+        extra = render_details(event, timestamp)
 
     if extra:
         lines.append(extra)
@@ -96,6 +116,9 @@ class PrivateTelegram:
 
         self.token = public["TELEGRAM_BOT_TOKEN"]
         self.chat_id = admin["TELEGRAM_ADMIN_CHAT_ID"]
+        self.mode = admin.get("NOTIFICATION_MODE", "detailed").lower()
+        if self.mode not in {"detailed", "compact"}:
+            raise RuntimeError("Invalid notification mode")
 
         if not self.chat_id.isdecimal():
             raise RuntimeError("Invalid private destination")
@@ -165,11 +188,37 @@ def deliver_pending(db):
         text = render_notification(
             event,
             row["created_at"],
+            mode=telegram.mode,
         )
 
-        telegram.send(text)
-
-        mark_delivered(db, row["id"])
+        if event.get("event") == "accounting_reconciled":
+            # Durable claim before external I/O. A crash/unknown transport result
+            # must never cause an automatic duplicate accounting notification.
+            with db:
+                claimed = db.execute("""INSERT OR IGNORE INTO accounting_deliveries
+                    (notification_id,ref,state,claimed_at) VALUES(?,?,?,?)""",
+                    (row["id"],event["ref"],"sending",datetime.now().isoformat())).rowcount
+            if not claimed:
+                continue
+            try:
+                receipt = telegram.send(text)
+            except BaseException as exc:
+                with db:
+                    if isinstance(exc, urllib.error.HTTPError) and exc.code in (400,401,403,404,429):
+                        db.execute("DELETE FROM accounting_deliveries WHERE notification_id=?",(row["id"],))
+                    else:
+                        db.execute("UPDATE accounting_deliveries SET state='uncertain' WHERE notification_id=?",(row["id"],))
+                raise
+            if not isinstance(receipt,dict) or not isinstance(receipt.get("message_id"),int):
+                with db:
+                    db.execute("UPDATE accounting_deliveries SET state='uncertain' WHERE notification_id=?",(row["id"],))
+                raise RuntimeError("Accounting delivery requires receipt verification")
+            with db:
+                db.execute("UPDATE notifications SET delivered_at=datetime('now') WHERE id=?",(row["id"],))
+                db.execute("UPDATE accounting_deliveries SET state='delivered',telegram_message_id=? WHERE notification_id=?",(receipt["message_id"],row["id"]))
+        else:
+            telegram.send(text)
+            mark_delivered(db, row["id"])
         delivered += 1
 
     return delivered
