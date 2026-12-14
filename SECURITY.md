@@ -95,3 +95,22 @@ outcome, inspect the private delivery ledger and recipient evidence before
 unblocking that one notification. Never clear deduplication state merely to
 force a resend. This favors avoiding duplicate financial alerts over silent
 automatic retries. Suppression for historical imports must be explicit.
+
+## LND incident evidence
+
+LND incident notifications are derived from recognized
+Mostro journal messages, not independent node probes.
+
+They do not establish the root cause of connectivity failures
+or prove that the Lightning node process has stopped.
+
+Recovery is based on explicit synchronization evidence.
+Missing journal data must not be interpreted as recovery.
+
+The incident tracker does not request additional Lightning
+credentials or payment permissions. Its persisted state
+contains operational incident metadata.
+
+Operational notifications retain the monitor's existing
+delivery semantics; exactly-once Telegram delivery is
+not guaranteed.

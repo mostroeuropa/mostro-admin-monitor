@@ -406,3 +406,23 @@ There is no amount/time heuristic and no fresh Lightning Address invoice.
 
 Do not restore an older notification DB blindly after real delivery: doing so
 can erase deduplication evidence. Reconcile receipts before any such rollback.
+
+## LND incident monitoring upgrade
+
+Install all Python modules together, including
+`lnd_incidents.py`, `mostro_log_parser.py` and
+`journal_notifications.py`.
+
+The monitor creates its incident state table automatically.
+The migration is additive and does not require deleting
+or rebuilding existing monitor state.
+
+Preserve the existing journal checkpoint and monitor database
+during upgrades to avoid replaying historical notifications.
+
+Stop the monitor and journal timers, allow running services
+to finish, install the reviewed modules and restart the
+timers using the upgrade procedure documented above.
+
+A source rollback does not reverse previously delivered
+notifications or committed database transactions.

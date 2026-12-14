@@ -1,6 +1,7 @@
 """Integrate sanitized journal events into the admin queue."""
 
 import re
+import lnd_incidents
 from datetime import datetime
 
 TITLES = {
@@ -11,6 +12,8 @@ TITLES = {
     "escrow_payment_timeout": "❌ ESCROW PAYMENT TIMEOUT",
     "lnd_unavailable": "🔴 LND UNAVAILABLE",
 }
+
+TITLES.update(lnd_incidents.TITLES)
 
 # Escrow release is already handled by snapshot events.
 # Dev fee verification is retained for audit only.
@@ -26,6 +29,7 @@ COOLDOWN = {
 
 
 def initialize_journal_notifications(db):
+    lnd_incidents.initialize(db)
     db.execute("""
         CREATE TABLE IF NOT EXISTS journal_seen (
             event_id TEXT PRIMARY KEY
@@ -47,8 +51,6 @@ def ingest_journal_notifications(db, current, previous):
     if not isinstance(records, list):
         raise ValueError("Invalid journal events")
 
-    if not records:
-        return []
 
     now = int(datetime.fromisoformat(
         current["generated_at"]
@@ -71,10 +73,10 @@ def ingest_journal_notifications(db, current, previous):
         if not re.fullmatch(r"[a-f0-9]{64}", event_id):
             continue
 
-        if name not in TITLES:
+        if name not in TITLES and name not in lnd_incidents.INPUT_EVENTS:
             continue
 
-        if name != "lnd_unavailable":
+        if name not in lnd_incidents.INPUT_EVENTS:
             if not isinstance(ref, str):
                 continue
 
@@ -103,6 +105,15 @@ def ingest_journal_notifications(db, current, previous):
 
         # Do not notify historical events.
         if previous is None or now - timestamp > 300:
+            continue
+
+        if name in lnd_incidents.INPUT_EVENTS:
+            output.extend(
+                lnd_incidents.advance(db, item, timestamp)
+            )
+            continue
+
+        if name in lnd_incidents.TITLES:
             continue
 
         scope = f"{ref or 'node'}:{name}"
@@ -164,6 +175,9 @@ def ingest_journal_notifications(db, current, previous):
 
         output.append(event)
 
+    if previous is not None:
+        output.extend(lnd_incidents.flush(db, now))
+
     return output
 
 
@@ -176,6 +190,12 @@ def journal_lines(event):
         "Event time: " + event["event_timestamp"],
         "Observed occurrences: " + str(event["occurrences"]),
     ]
+
+    if event.get("event") in lnd_incidents.TITLES:
+        return [
+            "Source: Mostro journal",
+            "Event time: " + event["event_timestamp"],
+        ] + lnd_incidents.render(event)
 
     if "timeout_seconds" in event:
         lines.append(

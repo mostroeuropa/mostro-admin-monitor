@@ -60,3 +60,28 @@ persistent claims and Telegram receipts rather than blind resend after a crash.
 See [ARCHITECTURE](ARCHITECTURE.md), [INSTALL](INSTALL.md) and [SECURITY](SECURITY.md).
 All regression fixtures are generated synthetic data; no deployment snapshots
 or operator-specific recovery exceptions are included.
+
+## LND incident monitoring
+
+The journal monitor correlates recognized Mostro connectivity
+and chain synchronization messages into persistent incidents.
+
+- Warning notifications report observed connectivity or
+  synchronization problems.
+- Skipped bond payouts, developer fee cycles and failed
+  payment retries are counted within the current incident.
+- A critical notification requires additional degradation
+  evidence at least 180 seconds after the incident started.
+- Recovery requires an explicit chain synchronization
+  recovery message from Mostro.
+- Incident state survives monitor restarts through SQLite.
+
+A successful GetInfo response alone does not establish chain
+synchronization. Silence is not treated as recovery.
+
+After a gap of at least 900 seconds between observed events,
+new degradation evidence starts a separate incident without
+asserting that the previous incident recovered.
+
+This feature uses the existing sanitized journal feed.
+It requires no additional LND RPC permissions.
