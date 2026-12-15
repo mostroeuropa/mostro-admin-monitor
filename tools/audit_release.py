@@ -66,7 +66,16 @@ def findings():
             for field in (b"author ", b"committer "):
                 line = next((h for h in headers.splitlines() if h.startswith(field)), b"")
                 match = COMMIT_IDENTITY.fullmatch(line[len(field):])
-                if not match or match[1].lower() not in PUBLIC_EMAILS:
+                identity = line[len(field):]
+                github_merge = (
+                    field == b"committer "
+                    and identity.startswith(b"GitHub <noreply@github.com> ")
+                    and len([h for h in headers.splitlines() if h.startswith(b"parent ")]) == 2
+                    and headers.count(b"gpgsig ") == 1
+                )
+                if not github_merge and (
+                    not match or match[1].lower() not in PUBLIC_EMAILS
+                ):
                     yield "commit-identity", object_id
             for rule in scan(message):
                 yield rule, object_id
