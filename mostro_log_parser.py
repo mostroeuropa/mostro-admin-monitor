@@ -126,6 +126,14 @@ def parse_line(line, key):
         ):
             event = "lnd_rpc_failure"
 
+        elif re.fullmatch(
+            r"LND reports synced_to_chain = false "
+            r"\(block height (?:Some\(\d+\)|None)\); "
+            r"outgoing payments wait after \d+s",
+            message,
+        ):
+            event = "lnd_sync_failure"
+
         elif message == "LND answers GetInfo again":
             event = "lnd_rpc_restored"
 
@@ -141,6 +149,20 @@ def parse_line(line, key):
                 "timestamp": dt.isoformat(),
                 "source": "mostro_journal",
             }
+
+    if (
+        module == "mostrod::app::health::publisher"
+        and header["level"] == "INFO"
+        and re.fullmatch(
+            r"Published health event: status ok, seq \d+",
+            message,
+        )
+    ):
+        return {
+            "event": "lnd_health_ok",
+            "timestamp": dt.isoformat(),
+            "source": "mostro_journal",
+        }
 
     if module == "mostrod::scheduler":
         match = re.fullmatch(

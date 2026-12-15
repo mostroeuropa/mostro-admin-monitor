@@ -4,7 +4,7 @@
 
 | Version | Status |
 |---------|--------|
-| 0.3.0 RC | Current release candidate for staging and security review |
+| 0.3.1 | Current supported release |
 | 0.1.x | Historical preview |
 
 ## Security Architecture
