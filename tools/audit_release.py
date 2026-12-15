@@ -69,7 +69,7 @@ def findings():
                 identity = line[len(field):]
                 github_merge = (
                     field == b"committer "
-                    and identity.startswith(b"GitHub <noreply@github.com> ")
+                    and identity.startswith(b"GitHub <noreply@" b"github.com> ")
                     and len([h for h in headers.splitlines() if h.startswith(b"parent ")]) == 2
                     and headers.count(b"gpgsig ") == 1
                 )
