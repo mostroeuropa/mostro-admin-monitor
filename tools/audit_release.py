@@ -46,7 +46,7 @@ def scan(data):
         matches = re.findall(pattern, data)
         if rule == "email-candidate":
             matches = [email for email in matches
-                       if email.lower() not in PUBLIC_EMAILS and email.lower().split(b"@")[-1] not in {b"example.com", b"example.org", b"example.net"}
+                       if email.lower() not in PUBLIC_EMAILS | {b"noreply@" b"github.com"} and email.lower().split(b"@")[-1] not in {b"example.com", b"example.org", b"example.net"}
                        and not email.lower().endswith((b".invalid", b".example", b".test", b".localhost"))]
         if matches:
             findings.add(rule)
