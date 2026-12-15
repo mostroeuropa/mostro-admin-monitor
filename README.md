@@ -1,6 +1,6 @@
 # Mostro Admin Monitor
 
-Mostro Admin Monitor v0.3.0 RC is an independent MostroEuropa project for
+Mostro Admin Monitor v0.3.1 is an independent MostroEuropa project for
 operators of a single Mostro P2P node. It uses Python 3.11 or 3.12, Linux
 and systemd. The Python application uses the standard library.
 

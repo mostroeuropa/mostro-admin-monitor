@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 
 AGGREGATION_SECONDS = 20
+WARNING_SECONDS = 60
 ESCALATION_SECONDS = 180
 INCIDENT_GAP_SECONDS = 900
 
@@ -16,6 +17,8 @@ CYCLES = {
 INPUT_EVENTS = {
     "lnd_unavailable",
     "lnd_rpc_failure",
+    "lnd_sync_failure",
+    "lnd_health_ok",
     "lnd_rpc_restored",
     "lnd_sync_restored",
 }
@@ -73,6 +76,7 @@ def notification(name, state, timestamp):
             CYCLES[c] for c in state["cycles"]
         ),
         "rpc_restored": state["rpc_restored"],
+        "recovery_reason": state.get("recovery_reason"),
     }
 
 
@@ -84,7 +88,13 @@ def advance(db, item, timestamp):
     if state and timestamp < state["last"]:
         return output
 
-    if name in {"lnd_unavailable", "lnd_rpc_failure"}:
+    failures = {
+        "lnd_unavailable",
+        "lnd_rpc_failure",
+        "lnd_sync_failure",
+    }
+
+    if name in failures:
         if (
             not state
             or state["closed"]
@@ -99,6 +109,8 @@ def advance(db, item, timestamp):
                 "critical": False,
                 "closed": False,
                 "rpc_restored": False,
+                "sync_pending": False,
+                "recovery_reason": None,
             }
 
         state["last"] = timestamp
@@ -106,19 +118,31 @@ def advance(db, item, timestamp):
         if name == "lnd_rpc_failure":
             state["rpc_restored"] = False
 
+        if name == "lnd_sync_failure":
+            state["sync_pending"] = True
+
         if name == "lnd_unavailable":
             state["skipped"] += 1
+            state["sync_pending"] = True
             cycle = item.get("cycle")
+
             if cycle in CYCLES and cycle not in state["cycles"]:
                 state["cycles"].append(cycle)
 
-        if timestamp - state["first"] >= ESCALATION_SECONDS:
-            if not state["critical"]:
-                state["critical"] = True
-                state["warning"] = True
-                output.append(notification(
-                    "lnd_incident_critical", state, timestamp
-                ))
+        age = timestamp - state["first"]
+
+        if age >= ESCALATION_SECONDS and not state["critical"]:
+            state["critical"] = True
+            state["warning"] = True
+            output.append(notification(
+                "lnd_incident_critical", state, timestamp
+            ))
+
+        elif age >= WARNING_SECONDS and not state["warning"]:
+            state["warning"] = True
+            output.append(notification(
+                "lnd_incident_warning", state, timestamp
+            ))
 
     elif state and not state["closed"]:
         state["last"] = timestamp
@@ -126,19 +150,26 @@ def advance(db, item, timestamp):
         if name == "lnd_rpc_restored":
             state["rpc_restored"] = True
 
-        elif name == "lnd_sync_restored":
-            if not state["warning"]:
+        elif name in {"lnd_sync_restored", "lnd_health_ok"}:
+            age = timestamp - state["first"]
+
+            if not state["warning"] and (
+                state["skipped"] or age >= WARNING_SECONDS
+            ):
+                state["warning"] = True
                 output.append(notification(
                     "lnd_incident_warning", state, timestamp
                 ))
-                state["warning"] = True
 
             state["closed"] = True
             state["rpc_restored"] = True
+            state["sync_pending"] = False
+            state["recovery_reason"] = name
 
-            output.append(notification(
-                "lnd_incident_recovered", state, timestamp
-            ))
+            if state["warning"]:
+                output.append(notification(
+                    "lnd_incident_recovered", state, timestamp
+                ))
 
     if state:
         save(db, state)
@@ -152,14 +183,19 @@ def flush(db, now):
     if not state or state["closed"] or state["warning"]:
         return []
 
-    if now - state["last"] < AGGREGATION_SECONDS:
+    if state["skipped"]:
+        eligible = now - state["last"] >= AGGREGATION_SECONDS
+    else:
+        eligible = now - state["first"] >= WARNING_SECONDS
+
+    if not eligible:
         return []
 
     state["warning"] = True
     save(db, state)
 
     return [notification(
-        "lnd_incident_warning", state, state["last"]
+        "lnd_incident_warning", state, now
     )]
 
 
@@ -177,7 +213,9 @@ def render(event):
 
     if name == "lnd_incident_recovered":
         lines.extend([
-            "Status: Chain synchronization restored",
+            ("Status: Mostro health returned to OK"
+             if event.get("recovery_reason") == "lnd_health_ok"
+             else "Status: Chain synchronization restored"),
             "Observed incident duration: "
             + str(event["incident_duration"]) + " seconds",
         ])

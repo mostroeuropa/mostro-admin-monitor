@@ -46,7 +46,7 @@ def scan(data):
         matches = re.findall(pattern, data)
         if rule == "email-candidate":
             matches = [email for email in matches
-                       if email.lower() not in PUBLIC_EMAILS and email.lower().split(b"@")[-1] not in {b"example.com", b"example.org", b"example.net"}
+                       if email.lower() not in PUBLIC_EMAILS | {b"noreply@" b"github.com"} and email.lower().split(b"@")[-1] not in {b"example.com", b"example.org", b"example.net"}
                        and not email.lower().endswith((b".invalid", b".example", b".test", b".localhost"))]
         if matches:
             findings.add(rule)
@@ -66,7 +66,16 @@ def findings():
             for field in (b"author ", b"committer "):
                 line = next((h for h in headers.splitlines() if h.startswith(field)), b"")
                 match = COMMIT_IDENTITY.fullmatch(line[len(field):])
-                if not match or match[1].lower() not in PUBLIC_EMAILS:
+                identity = line[len(field):]
+                github_merge = (
+                    field == b"committer "
+                    and identity.startswith(b"GitHub <noreply@" b"github.com> ")
+                    and len([h for h in headers.splitlines() if h.startswith(b"parent ")]) == 2
+                    and headers.count(b"gpgsig ") == 1
+                )
+                if not github_merge and (
+                    not match or match[1].lower() not in PUBLIC_EMAILS
+                ):
                     yield "commit-identity", object_id
             for rule in scan(message):
                 yield rule, object_id

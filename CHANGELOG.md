@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 - 2026-12-15
+
+### Fixed
+
+- Prevent false persistent LND degradation alerts across recovered incidents.
+- Recognize explicit chain synchronization failures.
+- Recognize successful Mostro health events as recovery evidence.
+- Suppress transient incidents recovered within 60 seconds when no payment cycles were skipped.
+- Preserve warnings for skipped payment cycles and escalation on repeated degradation.
+- Add eight regression tests covering LND incident handling.
+
 ## 0.3.0 release candidate
 
 - Add Detailed and Compact lifecycle notifications and observed completion
