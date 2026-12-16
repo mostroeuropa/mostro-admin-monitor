@@ -15,7 +15,7 @@ KEYS = ("gross_msat", "developer_msat", "routing_msat", "net_msat")
 
 def load_summary(path):
     data = json.loads(Path(path).read_text())
-    if data["schema"] != 2:
+    if type(data["schema"]) is not int or data["schema"] not in (1, 2):
         raise ValueError("Unsupported accounting schema")
     if not 0 <= data["reconciled"] <= data["completed"]:
         raise ValueError("Invalid coverage")
@@ -49,7 +49,7 @@ def sats(value):
     return f"{sign}{whole:,}.{fraction:03d}"
 
 def custom_period(data, start, end):
-    tz = ZoneInfo(data["timezone"])
+    tz = ZoneInfo(data.get("timezone") or "UTC")
     first, last = date.fromisoformat(start), date.fromisoformat(end)
     if first > last:
         raise ValueError("Invalid date range")
@@ -72,7 +72,7 @@ def render(data, age, trades, period):
     bars = "".join(f'<tr><th>{label}</th><td><meter min="0" max="{scale}" value="{abs(p[key])}"></meter></td><td>{sats(p[key])} sats</td></tr>' for label,key in zip(("Gross","Developer","Routing","Net"),KEYS))
     coverage = f'{data["reconciled"]}/{data["completed"]}'
     freshness = "STALE" if age > 180 else "RECENT"
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mostro Operator Console</title><link rel="stylesheet" href="/style.css"></head><body><header><b>MOSTRO<span> / </span>OPERATOR</b><small>PRIVATE CONSOLE · READ ONLY</small></header><main><div class="eyebrow">01 / ACCOUNTING</div><h1>Node economics</h1><nav>{links}</nav><form method="get"><input type="hidden" name="period" value="custom"><label>From <input type="date" name="start" required></label> <label>To <input type="date" name="end" required></label> <button>Apply</button></form><p>Verified trades in period: {esc(p.get("trades"))}</p><div class="metrics">{metrics}</div><p class="note">Lifetime reconciliation: {coverage} · {freshness} · {esc(data["generated_at"])} · {esc(data.get("timezone"))}</p><p>Net revenue excludes infrastructure costs and taxes.</p><table class="balance">{bars}</table><div class="eyebrow">02 / TRADE HISTORY</div><h2>Latest observed trades</h2><p>Latest 100 records, independent of accounting period.</p><div class="scroll"><table><thead><tr><th>Status</th><th>Side</th><th>Currency</th><th>Fiat</th><th>Sats</th><th>Method</th></tr></thead><tbody>{rows}</tbody></table></div><div class="eyebrow">03 / LIGHTNING</div><p>Channel attribution unavailable in this prototype.</p></main></body></html>"""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mostro Operator Console</title><link rel="stylesheet" href="/style.css"></head><body><header><b>MOSTRO<span> / </span>OPERATOR</b><small>PRIVATE CONSOLE · READ ONLY</small></header><main><div class="eyebrow">01 / ACCOUNTING</div><h1>Node economics</h1><nav>{links}</nav><form method="get"><input type="hidden" name="period" value="custom"><label>From <input type="date" name="start" required></label> <label>To <input type="date" name="end" required></label> <button>Apply</button></form><p>Verified trades in period: {esc(p.get("trades"))}</p><div class="metrics">{metrics}</div><p class="note">Lifetime reconciliation: {coverage} · {freshness} · {esc(data["generated_at"])} · {esc(data.get("timezone") or "UTC (legacy default)")}</p><p>Net revenue excludes infrastructure costs and taxes.</p><table class="balance">{bars}</table><div class="eyebrow">02 / TRADE HISTORY</div><h2>Latest observed trades</h2><p>Latest 100 records, independent of accounting period.</p><div class="scroll"><table><thead><tr><th>Status</th><th>Side</th><th>Currency</th><th>Fiat</th><th>Sats</th><th>Method</th></tr></thead><tbody>{rows}</tbody></table></div><div class="eyebrow">03 / LIGHTNING</div><p>Channel attribution unavailable in this prototype.</p></main></body></html>"""
 
 CSS = """*{box-sizing:border-box}body{margin:0;background:#111612;color:#e1e9df;font:15px system-ui,sans-serif}header{border-bottom:1px solid #344538;padding:22px 5%;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}header b{letter-spacing:2px}header span,.eyebrow{color:#9edb73}small,.note,p{color:#aab9a9}main{max-width:1200px;margin:auto;padding:32px 5%}h1{font-size:36px;margin:8px 0 24px}h2{margin:8px 0}.eyebrow{font:12px monospace;letter-spacing:2px;margin-top:32px}nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}a{color:#c4d6bd;text-decoration:none;padding:8px 12px;border:1px solid #344538}a.selected{background:#9edb73;color:#111612}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));border:1px solid #344538}.metric{padding:18px;border:1px solid #344538;display:grid;gap:8px}.metric strong{font: bold 25px monospace;color:#f4a64a}.metric:last-child strong{color:#9edb73}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:12px;border-bottom:1px solid #344538}th{color:#9edb73;font:12px monospace}meter{width:100%;accent-color:#9edb73}.balance td:last-child{text-align:right;font-family:monospace}.balance th{width:100px}"""
 
@@ -108,7 +108,7 @@ def handler(summary, history, port):
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.end_headers()
             self.wfile.write(raw)
     return Handler
