@@ -182,6 +182,7 @@ class Console(unittest.TestCase):
         self.summary.write_text("{")
         self.get("/", 503)
         self.summary.unlink()
+        self.assertIn("Health · degraded", self.get("/?view=health"))
         self.get("/", 503)
 
     def test_legacy(self):
@@ -256,3 +257,26 @@ class Evidence(unittest.TestCase):
         self.assertNotIn("expires_at", a.dispute_holds([o], node, NOW)[o["ref"]])
         item.update(r_hash="f" * 64)
         self.assertEqual(a.dispute_holds([o], node, NOW), {})
+
+    def test_legacy_enrichment_is_bounded_and_non_destructive(self):
+        orders = [order(1), order(2)]
+        with closing(sqlite3.connect(":memory:")) as db:
+            results, _ = a.collect(db, orders, MockNode(orders), NOW)
+            for ref, t in results.items():
+                for k in ("lightning", "incoming_msat", "outgoing_msat"):
+                    t.pop(k)
+                db.execute(
+                    "UPDATE verified_v2 SET payload=? WHERE ref=?", (json.dumps(t), ref)
+                )
+            node = MockNode(orders)
+            a.enrich_cached(db, orders, results, node, NOW, 0)
+            self.assertFalse(node.calls)
+            node.replies[orders[0]["payout"]]["fee_msat"] = "4"
+            a.enrich_cached(db, orders, results, node, NOW, 1)
+            self.assertEqual(len(node.calls), 3)
+            self.assertNotIn("lightning", results[orders[0]["ref"]])
+            a.enrich_cached(db, orders, results, node, NOW + 1, 1)
+            self.assertEqual(len(node.calls), 6)
+            self.assertIn("lightning", results[orders[1]["ref"]])
+            replay, _ = a.collect(db, orders, MockNode(orders, 0), NOW + 2)
+            self.assertEqual(replay, results)

@@ -196,7 +196,7 @@ DEFAULT = dict(
     view="overview",
     period="month",
     theme="dark",
-    currency="EUR",
+    currency="SATS",
     tz="UTC",
     refresh="0",
     sort="newest",
@@ -372,7 +372,8 @@ def table(headers, rows, loss=None):
     for row in rows:
         cls = (
             "loss"
-            if loss is not None and row[loss] is not None and row[loss] < 0
+            if row[0] == "CHECK NOW"
+            or (loss is not None and row[loss] is not None and row[loss] < 0)
             else ""
         )
         body += (
@@ -423,6 +424,8 @@ def chart(title, series, unit):
 
 
 def distribution(title, series):
+    if any(type(v) is not int or v < 0 for v in series.values()):
+        raise ValueError()
     top = max([1, *series.values()])
     return (
         "<article><h2>"
@@ -841,6 +844,10 @@ def render(
     body = ""
     if view in ("overview", "accounting", "reports"):
         body += f"<h2>Escrow settlements · {esc(period.replace('_', ' '))}</h2><p>Lifetime reconciliation {coverage} · {data['completed'] - data['reconciled']} unresolved. Net excludes infrastructure and taxes.</p>"
+        if view in ("reports", "accounting") and data.get("unresolved"):
+            body += distribution(
+                "Lifetime reconciliation exceptions", data["unresolved"]
+            )
         if legacy:
             body += "<p>Aggregate snapshot only. Detail, exports and unsupported periods unavailable.</p>"
         if aggregate:
@@ -1002,6 +1009,40 @@ def render(
 <p>{esc(freshness(age))} · Snapshot {esc(stamp(data["generated_at"], tz))} · {esc("BTC / " + currency + " " + str(price) + " · current valuation · " + source if price else currency + " · quote unavailable" if currency != "SATS" else "Sats only")}</p>{body}</main></body></html>"""
 
 
+def degraded_health(summary, history, q):
+    """Report independent failures without exposing exception text or file paths."""
+    tz = ZoneInfo(q["tz"])
+    errors = (
+        OSError,
+        ValueError,
+        LookupError,
+        TypeError,
+        AttributeError,
+        sqlite3.Error,
+        ArithmeticError,
+        RecursionError,
+    )
+    try:
+        data, age = load_summary(summary)
+        ledger(data)
+        feed = "Snapshot age " + format_duration(max(0, int(age)))
+    except errors:
+        feed = "Unavailable or invalid"
+    timeline = ""
+    try:
+        records, items = history_data(history)
+        timeline = incidents_panel(items, tz)
+        state = f"{len(records)} observations"
+    except errors:
+        state = "Unavailable or invalid"
+    return (
+        '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css"><title>Health</title><main><h1>Health · degraded</h1><p>Some data could not be rendered. Check the input feeds.</p>'
+        + cards([("Accounting", feed), ("History", state)])
+        + timeline
+        + '<a href="/">Overview</a></main>'
+    )
+
+
 def handler(summary, history, port):
     class Handler(BaseHTTPRequestHandler):
         timeout = 8
@@ -1062,6 +1103,12 @@ def handler(summary, history, port):
                     RecursionError,
                 ):
                     body, mime, status = "Dashboard data unavailable", "text/plain", 503
+                    if q["view"] == "health" and url.path == "/":
+                        body, mime, status = (
+                            degraded_health(summary, history, q),
+                            "text/html",
+                            200,
+                        )
             else:
                 self.send_error(404)
                 return

@@ -501,16 +501,6 @@ def collect(db, orders, rpc, now, *, journal_refs=(), observations=()):
                     if len(successes)!=1:
                         raise Unverified("Ambiguous or unsuccessful candidates")
                     payout=successes[0]
-            captured = {}
-            def verified_rpc(operation,*args):
-                if operation=="trackpayment" and args[-1] in memo:
-                    return memo[args[-1]]
-                response = rpc(operation,*args)
-                if operation == "trackpayment":
-                    memo[args[-1]] = response
-                elif operation == "lookupinvoice":
-                    captured["invoice"] = response
-                return response
             legs = [payment_hash(order["escrow"]), payout]
             if amounts[2]:
                 legs.append(payment_hash(order["developer"]))
@@ -518,9 +508,8 @@ def collect(db, orders, rpc, now, *, journal_refs=(), observations=()):
                 counts["duplicate"] += 1
                 db.commit()
                 continue
-            verified_hashes, result = reconcile(verified_rpc, order, amounts, payout, now)
-            result["lightning"] = lightning_evidence(captured["invoice"], list(memo.values()))
-            result.update(incoming_msat=amounts[0], outgoing_msat=amounts[1]+amounts[2])
+            verified_hashes, result = reconcile_with_evidence(
+                rpc, order, amounts, payout, now, memo)
         except Unverified:
             failures = min(failures + 1, 10)
             retry_at = now + min(1800, 15 * 2 ** failures)
@@ -552,6 +541,62 @@ def summarize(trades, now, price):
         totals = {key: sum(trade[key] for trade in selected) for key in TOTALS}
         summary[name] = dict(totals, trades=len(selected), eur_current=eur(totals["net_msat"], price))
     return summary
+
+
+def reconcile_with_evidence(rpc, order, amounts, payout, now, memo):
+    captured = {}
+
+    def verified_rpc(operation, *args):
+        if operation == "trackpayment" and args[-1] in memo:
+            return memo[args[-1]]
+        response = rpc(operation, *args)
+        if operation == "trackpayment":
+            memo[args[-1]] = response
+        elif operation == "lookupinvoice":
+            captured["invoice"] = response
+        return response
+
+    hashes, result = reconcile(verified_rpc, order, amounts, payout, now)
+    result["lightning"] = lightning_evidence(captured["invoice"], list(memo.values()))
+    result.update(incoming_msat=amounts[0], outgoing_msat=amounts[1]+amounts[2])
+    return hashes, result
+
+
+def enrich_cached(db, orders, results, rpc, now, limit):
+    """Recheck only verified successful legs. Never invalidate or rewrite a balance."""
+    if not limit:
+        return
+    db.execute("CREATE TABLE IF NOT EXISTS channel_rechecks(ref TEXT PRIMARY KEY, tried INTEGER)")
+    tried = dict(db.execute("SELECT ref,tried FROM channel_rechecks"))
+    for order in sorted(orders, key=lambda o: tried.get(o["ref"], 0)):
+        ref = order["ref"]
+        old = results.get(ref)
+        if (old is None or "lightning" in old or
+                (ref in tried and now-tried[ref] < 86400)):
+            continue
+        cached = db.execute("SELECT fingerprint, hashes, payload FROM verified_v2 WHERE ref=?",
+                            (ref,)).fetchone()
+        if not cached or cached[0] != fingerprint(order) or json.loads(cached[2]) != old:
+            continue
+        hashes = json.loads(cached[1])
+        if len(hashes) > rpc.remaining or not limit:
+            break
+        limit -= 1
+        db.execute("INSERT OR REPLACE INTO channel_rechecks VALUES(?,?)", (ref, now))
+        try:
+            amounts = expected_trade(order, durable=True)
+            legs, new = reconcile_with_evidence(rpc, order, amounts, hashes[1], now, {})
+        except Unverified:
+            continue
+        if legs != hashes or any(new[k] != old[k] for k in (*TOTALS, "settled_at")):
+            continue
+        enriched = {**old, **new}
+        updated = db.execute(
+            "UPDATE verified_v2 SET payload=? WHERE ref=? AND fingerprint=? AND hashes=? AND payload=?",
+            (json.dumps(enriched), ref, *cached))
+        if updated.rowcount == 1:
+            results[ref] = enriched
+    db.commit()
 
 
 def dispute_holds(orders, rpc, now):
@@ -602,7 +647,9 @@ def main():
             references,observations=load_reference_sources(INPUT.parent)
             rpc = Lightning(budget, timeout)
             results, counts = collect(db, feed["orders"], rpc, int(now.timestamp()),journal_refs=references,observations=observations)
-        holds = dispute_holds(feed["orders"], rpc, int(time.time()))
+            holds = dispute_holds(feed["orders"], rpc, int(time.time()))
+            enrich_cached(db, feed["orders"], results, rpc, int(time.time()),
+                          integer(os.getenv("ACCOUNTING_CHANNEL_RECHECK", "0"), 0, 10))
         rate = exchange_rate(STATE / "rate.json", time.time()) if os.getenv("ACCOUNTING_EUR_ENABLED", "1") == "1" else None
         atomic_json(OUTPUT, {
             "schema": 2, "generated_at": datetime.now(timezone.utc).isoformat(),

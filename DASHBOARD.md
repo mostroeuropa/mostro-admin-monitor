@@ -9,6 +9,8 @@ From a clean checkout run Python 3.11 or 3.12 with system timezone data installe
     python3 -B -m unittest discover
     python3 -B tools/audit_release.py
 
+Run `bash tools/trial_dashboard.sh` for a self-cleaning synthetic trial with both CSV checks on port 8766. The manual equivalent follows.
+
 To exercise the UI without operational data, use a temporary directory and synthetic observations.
 
     work=$(mktemp -d)
@@ -61,6 +63,9 @@ To restore the previous console run the following from that directory.
 For a first installation, disable the unit with systemctl disable --now mostro-admin-dashboard and restore the saved ACLs with setfacl --restore=/root/dashboard-acl-before after checking for intervening changes. Keep operational data intact.
 
 ## Data contract
+
+For optional legacy enrichment set `ACCOUNTING_CHANNEL_RECHECK=1` in the collector environment after separate approval. The default is zero. The supported range is zero to ten cached trades per cycle. Only spare RPC capacity after normal collection and dispute checks is used. Existing successful legs must match all hashes, amounts, costs and settlement time before adding details. Failed checks wait at least a day. Rechecks cannot reconstruct other historical failed candidates. Set the option back to zero to stop.
+
 
 - Schema 1 and 2 snapshots retain the original four aggregate periods. Aggregate-only snapshots cannot supply arbitrary periods, other time zones or a ledger CSV. Incompatible or corrupt data returns HTTP 503. A missing row date is never inferred from last_seen.
 - Accounting uses verified escrow settlement dates. Net equals gross less developer and routing fees. The margin denominator is gross fees. Reports use integer msat in CSV. Sum the detail once. Daily subtotals belong to the HTML report. Reconciliation coverage is lifetime because unresolved orders have no verified settlement time.
