@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 RC · Unreleased
+
+- Add a loopback console with nine views, persistent preferences, current spot valuations and filtered CSV reports.
+- Preserve legacy aggregates and distinguish order volume from verified settlement revenue.
+- Add optional balanced Lightning shard evidence and open invoice observations within the existing RPC budget.
+- Archive incident state and close RPC-only incidents on explicit GetInfo recovery while preserving synchronization warnings.
+- Include a dedicated systemd unit and synthetic HTTP and collector regression tests.
+
 ## 0.3.1 - 2026-12-15
 
 ### Fixed

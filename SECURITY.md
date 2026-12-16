@@ -4,6 +4,7 @@
 
 | Version | Status |
 |---------|--------|
+| 0.4.0 RC | Pre-release testing only |
 | 0.3.1 | Current supported release |
 | 0.1.x | Historical preview |
 
@@ -114,3 +115,9 @@ contains operational incident metadata.
 Operational notifications retain the monitor's existing
 delivery semantics; exactly-once Telegram delivery is
 not guaranteed.
+
+## Operator console
+
+Loopback does not authenticate local users. Restrict SSH forwarding and host access to trusted operators. Never expose the HTTP service externally. Grant the service account read access only to the summary and history, with traversal rights on their parent directories. Do not give it a macaroon, TLS key, reference key, journal access or Telegram configuration. SQLite uses read-only URI mode, query-only mode and an explicit read transaction. The HTTP handler uses fixed routes, host validation, same-origin assets and a restrictive content security policy.
+
+Treat exports, channel IDs, URLs containing filters and browser history as sensitive. Import CSV as data with formula evaluation disabled even though the exporter quotes cells and prefixes suspect strings. Select SATS to avoid external spot requests. The provider can observe the server address, currency and request timing. External links require user action.

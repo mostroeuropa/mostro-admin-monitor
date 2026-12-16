@@ -31,12 +31,23 @@ TITLES = {
 
 
 def initialize(db):
+    db.execute("CREATE TABLE IF NOT EXISTS lnd_incident_history(first REAL PRIMARY KEY, payload TEXT NOT NULL)")
     db.execute("""
         CREATE TABLE IF NOT EXISTS lnd_incident_state (
             id INTEGER PRIMARY KEY CHECK(id = 1),
             payload TEXT NOT NULL
         )
     """)
+
+
+    prior = load(db)
+    if prior:
+        archive(db, prior)
+
+
+def archive(db, state):
+    db.execute("INSERT OR REPLACE INTO lnd_incident_history VALUES (?,?)",
+               (state["first"], json.dumps(state)))
 
 
 def stamp(value):
@@ -53,6 +64,7 @@ def load(db):
 
 
 def save(db, state):
+    archive(db, state)
     db.execute("""
         INSERT INTO lnd_incident_state(id, payload)
         VALUES(1, ?)
@@ -150,7 +162,10 @@ def advance(db, item, timestamp):
         if name == "lnd_rpc_restored":
             state["rpc_restored"] = True
 
-        elif name in {"lnd_sync_restored", "lnd_health_ok"}:
+        if name in {"lnd_sync_restored", "lnd_health_ok"} or (
+            name == "lnd_rpc_restored" and state.get("sync_pending") is False
+            and not state["skipped"]
+        ):
             age = timestamp - state["first"]
 
             if not state["warning"] and (
@@ -215,6 +230,8 @@ def render(event):
         lines.extend([
             ("Status: Mostro health returned to OK"
              if event.get("recovery_reason") == "lnd_health_ok"
+             else "Status: GetInfo RPC restored"
+             if event.get("recovery_reason") == "lnd_rpc_restored"
              else "Status: Chain synchronization restored"),
             "Observed incident duration: "
             + str(event["incident_duration"]) + " seconds",

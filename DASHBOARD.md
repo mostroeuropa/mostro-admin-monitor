@@ -1,21 +1,71 @@
-# Operator console preview
+# Operator console · 0.4.0 RC
 
-The optional dashboard uses Python 3.11+ and the standard library. It reads the accounting summary and monitor trade history; it does not contact LND, send Telegram messages or modify the database.
+The optional console serves one trusted operator over IPv4 loopback. It has no authentication. Use a single-tenant machine and a local SSH forward on the same port. Keep proxies and port publishing disabled. Browser storage contains presentation preferences only. Use Settings to save defaults, then open the root URL without a query. Currency changes persist immediately.
 
-Run as an unprivileged operator with read access to both files:
+## Isolated trial
 
-```sh
-python3 dashboard.py --summary /var/lib/mostro-accounting-output/summary.json --history /var/lib/mostro-admin-monitor/admin_events.db
-```
+From a clean checkout run Python 3.11 or 3.12 with system timezone data installed.
 
-From your workstation, open an SSH tunnel:
+    python3 -B -m unittest discover
+    python3 -B tools/audit_release.py
 
-```sh
-ssh -N -L 8765:127.0.0.1:8765 operator@example.org
-```
+To exercise the UI without operational data, use a temporary directory and synthetic observations.
 
-Visit http://localhost:8765. The preview has no application authentication. Do not expose it through a public reverse proxy or run it on a host with untrusted local users. Stop the process with Ctrl-C.
+    work=$(mktemp -d)
+    python3 -B -c 'from test_console import fixture, Path; import sys; fixture(Path(sys.argv[1]))' "$work"
+    python3 -B dashboard.py --summary "$work/summary.json" --history "$work/history.db" --port 8766
 
-Accounting periods are provided by the existing collector. Coverage is lifetime coverage. The latest 100 observed trades are independent of the accounting period. Net revenue excludes infrastructure costs and taxes. Channel attribution and custom periods are not implemented yet.
+Forward the port from a workstation with `ssh -N -L 127.0.0.1:8766:127.0.0.1:8766 operator@example.org`. Visit http://127.0.0.1:8766/?currency=SATS&period=lifetime and choose a period in Reports. Stop the trial with Ctrl-C. For a read-only trial against existing sources use the permanent service on a spare port. Leave the existing monitor and collector unchanged.
 
-The dashboard is experimental and is not part of the default installation.
+## Permanent installation
+
+Use a separate system account with no login, supplementary groups or secrets. Run as root from the reviewed checkout. The commands assume the standard directories, POSIX ACL support, the acl package and an existing summary and history. Check for existing ACLs before modifying them. Keep a protected copy of the original ACLs. A default ACL is needed because the collector replaces summary.json atomically. Only the accounting output directory may use this default. Keep it dedicated to sanitized summaries.
+
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin mostro-dashboard
+    install -d -m 0755 /opt/mostro-dashboard
+    version=$(git rev-parse HEAD)
+    target=/opt/mostro-dashboard/$version
+    install -d -m 0755 "$target"
+    install -m 0644 dashboard.py accounting.py trade_details.py payment_methods.py style.css prefs.js mark.svg "$target/"
+    ln -s "$version" /opt/mostro-dashboard/current
+    install -m 0644 systemd/mostro-admin-dashboard.service /etc/systemd/system/
+    install -m 0644 examples/dashboard.env.example /etc/mostro-dashboard.env
+    history=/var/lib/mostro-admin-monitor
+    output=/var/lib/mostro-accounting-output
+    umask 077
+    getfacl -p "$history" "$history/admin_events.db" "$output" "$output/summary.json" > /root/dashboard-acl-before
+    setfacl -m u:mostro-dashboard:--x "$history" "$output"
+    setfacl -m u:mostro-dashboard:r-- "$history/admin_events.db" "$output/summary.json"
+    setfacl -m d:u:mostro-dashboard:r-- "$output"
+    systemctl daemon-reload
+    systemctl enable --now mostro-admin-dashboard.service
+    curl -fsS 'http://127.0.0.1:8765/?currency=SATS' >/dev/null
+
+Stop a conflicting preview or change PORT in the environment file before starting. Forward port 8765 in the same way as the trial. Verify access again after the next snapshot rotation. If using WAL, provide readable existing sidecars or a consistent read-only replica. Never grant directory write access, change journal mode or copy an active database with plain cp. If a replacement source loses its ACL, restore only the necessary read grant.
+
+## Upgrade and rollback
+
+Record the current symlink target. Install the same seven files into a fresh version directory, repeat tests, then switch atomically and restart only the dashboard.
+
+    cd /opt/mostro-dashboard
+    readlink current > previous
+    ln -s "$version" next && mv -Tf next current
+    systemctl restart mostro-admin-dashboard
+    curl -fsS 'http://127.0.0.1:8765/?currency=SATS' >/dev/null
+
+To restore the previous console run the following from that directory.
+
+    ln -s "$(cat previous)" restore && mv -Tf restore current
+    systemctl restart mostro-admin-dashboard
+
+For a first installation, disable the unit with systemctl disable --now mostro-admin-dashboard and restore the saved ACLs with setfacl --restore=/root/dashboard-acl-before after checking for intervening changes. Keep operational data intact.
+
+## Data contract
+
+- Schema 1 and 2 snapshots retain the original four aggregate periods. Aggregate-only snapshots cannot supply arbitrary periods, other time zones or a ledger CSV. Incompatible or corrupt data returns HTTP 503. A missing row date is never inferred from last_seen.
+- Accounting uses verified escrow settlement dates. Net equals gross less developer and routing fees. The margin denominator is gross fees. Reports use integer msat in CSV. Sum the detail once. Daily subtotals belong to the HTML report. Reconciliation coverage is lifetime because unresolved orders have no verified settlement time.
+- Order volume uses creation dates of observed completed orders, grouped by original currency. Only lifetime includes undated records. Creation to take is waiting time. Take to success measures a complete trade. Take to release is a separate interval. Legacy history stores one latest observation per order and cannot reconstruct earlier attempts. Advertised payment labels do not identify the method actually used. CSV contains all matches without the current conversion.
+- The optional collector update requires accounting.py and accounting_export.py together. No new RPC permissions are needed. Fresh verifications include balanced settled ingress and successful egress shards, identified by channel number. Outbound principal excludes route costs. Failed payment candidates and failed HTLC attempts are distinct. Only observed legs of reconciled trades are counted. Missing parts remain unattributed. Existing verified cache entries are preserved without automatic replay.
+- For disputed orders, spare lookupinvoice budget permits a hash-checked OPEN expiry from creation_date plus expiry. ACCEPTED has no reliable wall-clock HTLC deadline here. Check Bosstro immediately. Historical disputes and incidents are observations only. The monitor update to lnd_incidents.py creates lnd_incident_history and seeds the latest state. Previous binaries can ignore the extra table and fields. Roll back those components separately as a matched version without dropping tables or clearing the cache.
+- Quotes are indicative current values. A recent Kraken EUR snapshot takes priority. Coinbase receives only the requested public BTC currency pair. Cache duration is five minutes, timeout three seconds, HTTP 429 pauses requests for five minutes and stale values expire after one hour. SATS disables requests. Quotes are unavailable when providers cannot supply a valid pair. A last observation older than 15 minutes is marked stale.
+- The local monogram and UI are original MIT assets. The project site at https://mostro.network/ and its client documentation are linked for attribution and Bosstro. No redistribution permission for official artwork or video was confirmed. No external assets load automatically.

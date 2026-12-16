@@ -1,0 +1,29 @@
+[Unit]
+Description=MostroEuropa read-only operator console
+After=network.target
+
+[Service]
+User=mostro-dashboard
+Group=mostro-dashboard
+Environment=SUMMARY=/var/lib/mostro-accounting-output/summary.json HISTORY=/var/lib/mostro-admin-monitor/admin_events.db PORT=8765
+EnvironmentFile=-/etc/mostro-dashboard.env
+WorkingDirectory=/opt/mostro-dashboard/current
+ExecStart=/usr/bin/python3 -EsB dashboard.py --summary ${SUMMARY} --history ${HISTORY} --port ${PORT}
+Restart=on-failure
+RestartSec=10
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/etc/mostro-admin-monitor -/etc/mostro-accounting -/opt/mostro -/opt/mostro-admin-monitor -/var/lib/mostro-accounting -/var/lib/mostro-accounting-input -/var/lib/mostro-admin-journal
+
+[Install]
+WantedBy=multi-user.target
