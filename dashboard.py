@@ -96,7 +96,6 @@ def render(data, age, trades, period, status="all", page=1, query=None):
     theme_link = esc(urlencode(dict(query,theme="light" if theme=="dark" else "dark")))
     links = " ".join(f'<a class="{"selected" if k == period else ""}" href="/?{esc(urlencode(dict(query,period=k)))}">{k.replace("_", " ").title()}</a>' for k in PERIODS)
     metrics = "".join(f'<div class="metric"><small>{label}</small><strong>{sats(p[key])}</strong><small>sats</small></div>' for label,key in zip(("Gross fees","Developer fees","Routing costs","Net revenue"),KEYS))
-    from urllib.parse import urlencode
     base = dict(query or {})
     filters = " ".join('<a href="/?' + esc(urlencode(dict(base,status=k,page=1,view="trades"))) + '#trades">' + label + '</a>' for k,label in (("completed","Completed"),("all","All"),("canceled","Canceled"),("expired","Expired"),("pending","Pending")))
     paging = " ".join('<a href="/?' + esc(urlencode(dict(base,status=status,page=n,view="trades"))) + '#trades">' + label + '</a>' for n,label in ((max(1,page-1),"Previous"),(page+1,"Next")))
