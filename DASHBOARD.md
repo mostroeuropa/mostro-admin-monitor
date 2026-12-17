@@ -74,3 +74,69 @@ For optional legacy enrichment set `ACCOUNTING_CHANNEL_RECHECK=1` in the collect
 - For disputed orders, spare lookupinvoice budget permits a hash-checked OPEN expiry from creation_date plus expiry. ACCEPTED has no reliable wall-clock HTLC deadline here. Check Bosstro immediately. Historical disputes and incidents are observations only. The monitor update to lnd_incidents.py creates lnd_incident_history and seeds the latest state. Previous binaries can ignore the extra table and fields. Roll back those components separately as a matched version without dropping tables or clearing the cache.
 - Quotes are indicative current values. A recent Kraken EUR snapshot takes priority. Coinbase receives only the requested public BTC currency pair. Cache duration is five minutes, timeout three seconds, HTTP 429 pauses requests for five minutes and stale values expire after one hour. SATS disables requests. Quotes are unavailable when providers cannot supply a valid pair. A last observation older than 15 minutes is marked stale.
 - The local monogram and UI are original MIT assets. The project site at https://mostro.network/ and its client documentation are linked for attribution and Bosstro. No redistribution permission for official artwork or video was confirmed. No external assets load automatically.
+
+## Migrating a legacy schema-1 accounting ledger
+
+Some earlier operators used a separate accounting engine with
+`reconciled`, `payout_candidates`, `verified_candidate_sets` and
+`decoded_invoices` tables. Do not delete or rename that cache, and do not
+copy its rows directly into `verified_v2`. Old verification did not
+necessarily check all returned payment identities.
+
+Use the offline migration utility with a consistent SQLite backup and
+the corresponding schema-1 order snapshot. Optional private journal and
+payout-observation snapshots are read from the order snapshot's directory.
+Keep all snapshots and staging state outside the repository.
+
+```sh
+umask 077
+python3 -B legacy_accounting.py prepare \
+  --source-db "$LAB/state/accounting.db" \
+  --feed "$LAB/input/orders.json" \
+  --target "$LAB/v2-stage"
+```
+
+This creates a new, private directory, checks the old fingerprint,
+candidate ownership, expected amounts and integer accounting identities,
+retains the original legacy tables and metadata, and transfers candidate
+references without marking them v2-verified. It does not start services,
+contact LND, publish notifications or refresh the snapshot's timestamp.
+Existing targets are refused; use a different staging directory for a
+new snapshot. Inconsistent historical evidence stops preparation instead
+of silently dropping balances.
+
+Review the aggregate baseline against the old collector. The following
+offline check initially returns exit 2 (not ready); it does not edit the
+staging database or use the network.
+
+```sh
+python3 -B legacy_accounting.py check --target "$LAB/v2-stage"
+```
+
+Only after the offline baseline is accepted, run bounded verification
+under the accounting service identity, with its existing read-only LND
+configuration (`LND_CLI`, `LND_RPC_SERVER`, `LND_TLS_CERT`,
+`LND_MACAROON`). Do not grant additional RPC permissions or run the live
+collector against the stage. For example:
+
+```sh
+python3 -B legacy_accounting.py verify --target "$LAB/v2-stage" --rpc-budget 12
+```
+
+Repeat deliberately as needed, respecting retry backoff. The command
+uses the normal v2 verifier, persists its work and returns aggregates
+only. It may also verify previously unresolved snapshot trades. Exit 2
+means pending or mismatched rows; exit 1 means an error; exit 0 means all
+legacy rows agree with current verification, including payment identities,
+settlement timestamps and all four millisatoshi amounts. A different
+payout with the same amount is not considered a match. Missing LND
+history must be investigated, not replaced with synthetic evidence.
+Old historical conversion metadata remains available in the preserved
+legacy table; it is not used as a fresh fiat quotation.
+
+A ready result is a snapshot comparison, not a deployment. Before
+cutover, recheck against a current consistent snapshot and the new
+exporter's actual schema-2 output, preserve the production backup and
+review any new settlements since the snapshot. Dispute status is not
+available in the schema-1 feed. The migration never publishes a summary
+or automatically changes a production path.
