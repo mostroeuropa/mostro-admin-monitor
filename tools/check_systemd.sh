@@ -198,4 +198,28 @@ cmp -s "$backup/runner.py" "$app/runner.py"
 systemctl daemon-reload
 restart_units
 sha256sum --check "$backup/reference.sha256"
+
+# Stage the console against isolated synthetic files with no operational grants.
+create_user mostro-dashboard
+console=/opt/mostro-dashboard/current
+inputs=/var/lib/mostro-dashboard-test
+install -d -m 0755 "$console"
+install -d -m 0750 -g mostro-dashboard "$inputs"
+install -m 0644 dashboard.py accounting.py trade_details.py payment_methods.py style.css prefs.js mark.svg "$console/"
+install -m 0440 -g mostro-dashboard "$accounting_output" "$inputs/summary.json"
+install -m 0440 -g mostro-dashboard "$monitor/admin_events.db" "$inputs/history.db"
+printf 'SUMMARY=%s/summary.json\nHISTORY=%s/history.db\n' "$inputs" "$inputs" >/etc/mostro-dashboard.env
+for path in "$app/reference.key" /opt/mostro/mostro.db "$monitor/admin_events.db" "$accounting_input"; do
+    runuser -u mostro-dashboard -- test ! -r "$path"
+done
+runuser -u mostro-dashboard -- test ! -w "$inputs/history.db"
+sha256sum "$inputs"/* > "$backup/dashboard.sha256"
+systemctl start mostro-admin-dashboard
+base=http://127.0.0.1:8765
+curl --noproxy '*' --retry 6 --retry-connrefused -fsS "$base/?period=lifetime&currency=SATS" > "$backup/home"
+grep -q '49.997 sat' "$backup/home"
+curl --noproxy '*' -fsS "$base/accounting.csv?period=lifetime" | grep -q '49997'
+curl --noproxy '*' -fsS "$base/trades.csv?period=lifetime" | grep -q 'Reference'
+systemctl stop mostro-admin-dashboard
+sha256sum --check "$backup/dashboard.sha256"
 echo "Synthetic systemd staging passed"

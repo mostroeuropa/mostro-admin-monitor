@@ -426,3 +426,7 @@ timers using the upgrade procedure documented above.
 
 A source rollback does not reverse previously delivered
 notifications or committed database transactions.
+
+## Optional operator console
+
+Follow [the isolated trial and systemd instructions](DASHBOARD.md) for versioned installation, configuration, read grants, upgrade and rollback. The dashboard uses its own account and release directory. Install it independently of the monitor. Existing sources work with reduced coverage. Deploy collector and incident tracking extensions only after a separate operational review.

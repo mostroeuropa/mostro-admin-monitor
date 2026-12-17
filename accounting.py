@@ -218,6 +218,58 @@ def decode_payout(rpc, order):
     return payout, decoded.get("num_msat")
 
 
+def channel_parts(record, incoming=False):
+    """Publish only balanced, terminal shards. Never export routes or peer IDs."""
+    parts = []
+    try:
+        for item in record["htlcs"]:
+            if incoming:
+                if item["state"] != "SETTLED":
+                    continue
+                channel = item["chan_id"]
+                amount = integer(item["amt_msat"], 1)
+                fee = 0
+            else:
+                if item["status"] != "SUCCEEDED":
+                    continue
+                route = item["route"]
+                channel = route["hops"][0]["chan_id"]
+                fee = integer(route["total_fees_msat"])
+                amount = integer(route["total_amt_msat"], fee + 1) - fee
+            parts.append(dict(channel=integer(channel, 1, 2**64-1),
+                              amount_msat=amount, fee_msat=fee))
+        if sum(p["amount_msat"] for p in parts) != integer(
+                record["amt_paid_msat" if incoming else "value_msat"], 1):
+            return []
+        if not incoming and sum(p["fee_msat"] for p in parts) != integer(record["fee_msat"]):
+            return []
+    except (KeyError, IndexError, TypeError, ValueError):
+        return []
+    return parts
+
+
+def lightning_evidence(invoice, payments):
+    evidence = {"in": channel_parts(invoice, True), "out": [],
+                "failed_payments": 0, "observed_payments": len(payments)}
+    attempts = []
+    for payment in payments:
+        if payment["status"] == "FAILED":
+            evidence["failed_payments"] += 1
+        else:
+            evidence["out"].extend(channel_parts(payment))
+        items = payment.get("htlcs")
+        if not isinstance(items, list) or not items or any(
+                not isinstance(h, dict) or h.get("status") not in ("FAILED", "SUCCEEDED")
+                for h in items):
+            attempts = None
+        elif attempts is not None:
+            attempts.extend(items)
+    if attempts is not None:
+        evidence.update(htlcs=len(attempts),
+                        failed_htlcs=sum(h["status"] == "FAILED" for h in attempts))
+    return evidence
+
+
 def reconcile(rpc, order, amounts, payout, now):
     incoming, outgoing, developer = amounts
     escrow = payment_hash(order["escrow"])
@@ -449,10 +501,6 @@ def collect(db, orders, rpc, now, *, journal_refs=(), observations=()):
                     if len(successes)!=1:
                         raise Unverified("Ambiguous or unsuccessful candidates")
                     payout=successes[0]
-            def verified_rpc(operation,*args):
-                if operation=="trackpayment" and args[-1] in memo:
-                    return memo[args[-1]]
-                return rpc(operation,*args)
             legs = [payment_hash(order["escrow"]), payout]
             if amounts[2]:
                 legs.append(payment_hash(order["developer"]))
@@ -460,7 +508,8 @@ def collect(db, orders, rpc, now, *, journal_refs=(), observations=()):
                 counts["duplicate"] += 1
                 db.commit()
                 continue
-            verified_hashes, result = reconcile(verified_rpc, order, amounts, payout, now)
+            verified_hashes, result = reconcile_with_evidence(
+                rpc, order, amounts, payout, now, memo)
         except Unverified:
             failures = min(failures + 1, 10)
             retry_at = now + min(1800, 15 * 2 ** failures)
@@ -494,6 +543,91 @@ def summarize(trades, now, price):
     return summary
 
 
+def reconcile_with_evidence(rpc, order, amounts, payout, now, memo):
+    captured = {}
+
+    def verified_rpc(operation, *args):
+        if operation == "trackpayment" and args[-1] in memo:
+            return memo[args[-1]]
+        response = rpc(operation, *args)
+        if operation == "trackpayment":
+            memo[args[-1]] = response
+        elif operation == "lookupinvoice":
+            captured["invoice"] = response
+        return response
+
+    hashes, result = reconcile(verified_rpc, order, amounts, payout, now)
+    result["lightning"] = lightning_evidence(captured["invoice"], list(memo.values()))
+    result.update(incoming_msat=amounts[0], outgoing_msat=amounts[1]+amounts[2])
+    return hashes, result
+
+
+def enrich_cached(db, orders, results, rpc, now, limit):
+    """Recheck only verified successful legs. Never invalidate or rewrite a balance."""
+    if not limit:
+        return
+    db.execute("CREATE TABLE IF NOT EXISTS channel_rechecks(ref TEXT PRIMARY KEY, tried INTEGER)")
+    tried = dict(db.execute("SELECT ref,tried FROM channel_rechecks"))
+    for order in sorted(orders, key=lambda o: tried.get(o["ref"], 0)):
+        ref = order["ref"]
+        old = results.get(ref)
+        if (old is None or "lightning" in old or
+                (ref in tried and now-tried[ref] < 86400)):
+            continue
+        cached = db.execute("SELECT fingerprint, hashes, payload FROM verified_v2 WHERE ref=?",
+                            (ref,)).fetchone()
+        if not cached or cached[0] != fingerprint(order) or json.loads(cached[2]) != old:
+            continue
+        hashes = json.loads(cached[1])
+        if len(hashes) > rpc.remaining or not limit:
+            break
+        limit -= 1
+        db.execute("INSERT OR REPLACE INTO channel_rechecks VALUES(?,?)", (ref, now))
+        try:
+            amounts = expected_trade(order, durable=True)
+            legs, new = reconcile_with_evidence(rpc, order, amounts, hashes[1], now, {})
+        except Unverified:
+            continue
+        if legs != hashes or any(new[k] != old[k] for k in (*TOTALS, "settled_at")):
+            continue
+        enriched = {**old, **new}
+        updated = db.execute(
+            "UPDATE verified_v2 SET payload=? WHERE ref=? AND fingerprint=? AND hashes=? AND payload=?",
+            (json.dumps(enriched), ref, *cached))
+        if updated.rowcount == 1:
+            results[ref] = enriched
+    db.commit()
+
+
+def dispute_holds(orders, rpc, now):
+    """Use only spare budget. An accepted HTLC has no verified wall-clock deadline."""
+    holds = {}
+    refs = Counter(o["ref"] for o in orders)
+    hashes = Counter(payment_hash(o.get("escrow")) for o in orders)
+    for order in orders:
+        if not rpc.remaining:
+            break
+        ref = order["ref"]
+        escrow = payment_hash(order.get("escrow"))
+        if (not order.get("disputed") or order.get("completed", True) or
+                not escrow or hashes[escrow] != 1 or refs[ref] != 1):
+            continue
+        try:
+            invoice = rpc("lookupinvoice", escrow)
+            state = invoice["state"]
+            if (invoice_hash(invoice["r_hash"]) != escrow or
+                    state not in ("OPEN", "ACCEPTED", "SETTLED", "CANCELED")):
+                continue
+            item = {"state": state}
+            if state == "OPEN":
+                created = integer(invoice["creation_date"], 1, now)
+                item["expires_at"] = created + integer(invoice["expiry"], 1, 2**32)
+            holds[ref] = item
+        except (Unverified, KeyError, TypeError):
+            continue
+    return holds
+
+
 def main():
     os.umask(0o077)
     with (STATE / "collector.lock").open("a") as lock:
@@ -511,7 +645,11 @@ def main():
         tz = ZoneInfo(os.getenv("MOSTRO_MONITOR_TIMEZONE", "UTC"))
         with closing(sqlite3.connect(STATE / "accounting.db", timeout=5)) as db:
             references,observations=load_reference_sources(INPUT.parent)
-            results, counts = collect(db, feed["orders"], Lightning(budget, timeout), int(now.timestamp()),journal_refs=references,observations=observations)
+            rpc = Lightning(budget, timeout)
+            results, counts = collect(db, feed["orders"], rpc, int(now.timestamp()),journal_refs=references,observations=observations)
+            holds = dispute_holds(feed["orders"], rpc, int(time.time()))
+            enrich_cached(db, feed["orders"], results, rpc, int(time.time()),
+                          integer(os.getenv("ACCOUNTING_CHANNEL_RECHECK", "0"), 0, 10))
         rate = exchange_rate(STATE / "rate.json", time.time()) if os.getenv("ACCOUNTING_EUR_ENABLED", "1") == "1" else None
         atomic_json(OUTPUT, {
             "schema": 2, "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -519,7 +657,7 @@ def main():
             "unresolved": counts, "rate": rate, "period_basis": "escrow_settlement",
             "timezone": tz.key,
             "periods": summarize(results, now.astimezone(tz), rate_price(rate, time.time())),
-            "trades": results,
+            "trades": results, "holds": holds,
         })
 
 
