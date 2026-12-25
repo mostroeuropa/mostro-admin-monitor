@@ -64,3 +64,8 @@ svg[role=img]{display:block;width:100%;min-width:470px}article:nth-of-type(2) sv
 .fin-row i{width:10px;height:10px;border-radius:2px}
 .fin-row small{text-align:right}
 @media(max-width:760px){.fin-grid{grid-template-columns:1fr}.fin-row{gap:6px}}
+
+svg.fin-bar{display:block;width:100%;height:24px;min-width:0}
+.fin-bar .fin-retained{fill:var(--accent)}
+.fin-bar .fin-routing{fill:var(--gold)}
+.fin-bar .fin-developer{fill:var(--loss)}

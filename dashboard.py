@@ -636,10 +636,13 @@ def financial_overview(gross, dev, routing, net, rows, legacy, fiat):
     out += '</h2>'
 
     if gross > 0 and min(net, dev, routing) >= 0 and net + dev + routing == gross:
-        out += '<div class="fin-bar">'
+        out += '<svg class="fin-bar" viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">'
+        offset = 0
         for value, cls in ((net, "fin-retained"), (routing, "fin-routing"), (dev, "fin-developer")):
-            out += f'<span class="{cls}" style="width:{value * 100 / gross:.6f}%"></span>'
-        out += '</div>'
+            width = value * 1000 / gross
+            out += f'<rect class="{cls}" x="{offset:.6f}" y="0" width="{width:.6f}" height="24"/>'
+            offset += width
+        out += '</svg>'
 
     for en, it, value, cls in (
         ("Net trade revenue", "Guadagno netto trade", net, "fin-retained"),
@@ -699,7 +702,7 @@ def render(
 
     def fiat(msat):
         return (
-            f"{Decimal(msat) * price / 100000000000:,.4f} {currency}" if price else None
+            f"{Decimal(msat) * price / 100000000000:,.2f} {currency}" if price else None
         )
 
     def money(msat):
