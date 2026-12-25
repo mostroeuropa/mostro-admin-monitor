@@ -222,6 +222,8 @@ TRADE_HEADERS = (
     "Last seen",
     "Taken → release",
     "BTC",
+    "Payout / developer routing (sat)",
+    "Net (sat)",
     "Current value",
 )
 
@@ -738,7 +740,10 @@ def render(
                 choices[k].add(v)
         if not created:
             missing += 1
-        if not matches(created) and operations is not None:
+        basis=created
+        if view=="trades" and q.get("status")=="completed" and s in COMPLETED:
+            basis=stamp(t.get("success_at"),tz) or stamp(accounting.get(ref,{}).get("settled_at"),tz) or created
+        if not matches(basis) and operations is not None:
             continue
         states[s] += 1
         if s in COMPLETED:
@@ -768,6 +773,12 @@ def render(
                 value = durations.get(key)
             return format_duration(value if type(value) is int else None)
 
+        verified=accounting.get(ref,{})
+        split=None
+        outs=verified.get("lightning",{}).get("out",[])
+        dev=verified.get("developer_msat")
+        if len(outs)==2 and all(type(o.get("fee_msat")) is int for o in outs) and sum(o["fee_msat"] for o in outs)==verified.get("routing_msat") and sum(o.get("amount_msat")==dev for o in outs)==1:
+            split=" / ".join(f"{o['fee_msat']/1000:.3f}" for o in sorted(outs,key=lambda x:x.get("amount_msat")==dev))
         trade_rows.append(
             (
                 created,
@@ -788,6 +799,8 @@ def render(
                 last,
                 format_duration(elapsed(taken, release)),
                 f"{Decimal(amount) / 100000000:.8f}" if type(amount) is int else None,
+                split,
+                f"{verified['net_msat']/1000:.3f}" if type(verified.get("net_msat")) is int else None,
                 fiat(amount * 1000) if type(amount) is int else None,
             )
         )
@@ -968,7 +981,7 @@ def render(
                 )
     elif view == "trades":
         offset = (page - 1) * 50
-        body += f'<p>{len(trade_rows)} orders by creation date · {missing} undated across history. One snapshot per order. The order counter is not a verified retry count. Verified payments include developer legs.</p><a class="download" href="/trades.csv?{esc(urlencode(q))}">Export all matches · CSV</a>'
+        body += f'<p>{len(trade_rows)} orders · completed filter uses payout date (fallback: settlement, then creation); otherwise creation date · {missing} undated across history. One snapshot per order. The order counter is not a verified retry count. Verified payments include developer legs.</p><a class="download" href="/trades.csv?{esc(urlencode(q))}">Export all matches · CSV</a>'
         body += table(TRADE_HEADERS, trade_rows[offset : offset + 50])
         if page > 1:
             body += f'<a href="{link(q, page=page - 1)}">← Previous</a> '
