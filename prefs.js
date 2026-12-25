@@ -34,3 +34,18 @@ if (seconds && form.elements.view.value !== "settings") {
   const timer = setTimeout(() => location.reload(), seconds * 1000);
   form.addEventListener("input", () => clearTimeout(timer));
 }
+
+const finLanguage = document.getElementById("fin-language");
+if (finLanguage) {
+    const panel = finLanguage.closest(".financial");
+    try {
+        finLanguage.value = localStorage.getItem("mostro.language") === "it" ? "it" : "en";
+    } catch {}
+    panel.dataset.lang = finLanguage.value;
+    finLanguage.addEventListener("change", () => {
+        panel.dataset.lang = finLanguage.value;
+        try {
+            localStorage.setItem("mostro.language", finLanguage.value);
+        } catch {}
+    });
+}

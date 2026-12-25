@@ -594,6 +594,77 @@ def link(q, **changes):
     return esc("/?" + urlencode({**q, **changes}))
 
 
+
+def financial_overview(gross, dev, routing, net, rows, legacy, fiat):
+    def label(en, it):
+        return (
+            f'<span class="fin-en">{esc(en)}</span>'
+            f'<span class="fin-it">{esc(it)}</span>'
+        )
+
+    def amount(v):
+        if v is None:
+            return "—"
+        value = fiat(v)
+        return (
+            f'<strong>{esc(value if value is not None else sats(v))}</strong>'
+            f'<small>{esc(sats(v))} sat</small>'
+        )
+
+    def tile(en, it, v, cls):
+        return (
+            f'<article class="{cls}">'
+            + label(en, it) + amount(v) + '</article>'
+        )
+
+    margin = f"{net * 100 / gross:.2f}%" if gross else "—"
+    avg = net // len(rows) if rows and not legacy else None
+
+    out = '<section class="financial">'
+    out += '<div class="fin-heading"><h2>'
+    out += label("Financial overview", "Riepilogo economico")
+    out += '</h2><select id="fin-language" aria-label="Language">'
+    out += '<option value="en">English</option>'
+    out += '<option value="it">Italiano</option></select></div>'
+
+    out += '<div class="fin-grid">'
+    out += tile("Gross revenue", "Ricavi lordi", gross, "fin-gross")
+    out += tile("Total fees", "Costi totali", dev + routing, "fin-cost")
+    out += tile("Net trade revenue", "Guadagno netto trade", net, "fin-net" if net >= 0 else "fin-negative")
+    out += '</div><article class="fin-breakdown"><h2>'
+    out += label("Revenue breakdown", "Distribuzione dei ricavi")
+    out += '</h2>'
+
+    if gross > 0 and min(net, dev, routing) >= 0 and net + dev + routing == gross:
+        out += '<div class="fin-bar">'
+        for value, cls in ((net, "fin-retained"), (routing, "fin-routing"), (dev, "fin-developer")):
+            out += f'<span class="{cls}" style="width:{value * 100 / gross:.6f}%"></span>'
+        out += '</div>'
+
+    for en, it, value, cls in (
+        ("Net trade revenue", "Guadagno netto trade", net, "fin-retained"),
+        ("Lightning routing", "Costi Lightning", routing, "fin-routing"),
+        ("Developer fees", "Commissioni sviluppatori", dev, "fin-developer"),
+    ):
+        pct = f"{value * 100 / gross:.2f}%" if gross else "—"
+        out += f'<div class="fin-row"><i class="{cls}"></i>'
+        out += label(en, it)
+        out += f'<b>{esc(fiat(value) or sats(value))}</b><small>{pct}</small></div>'
+
+    out += '</article><div class="fin-grid">'
+    out += '<article>' + label("Net margin", "Margine netto")
+    out += f'<strong>{margin}</strong></article>'
+    out += tile("Average net / trade", "Netto medio / trade", avg, "fin-average")
+    out += '<article>' + label("Losses / settled", "Perdite / regolati")
+    count = f"{sum(t['net_msat'] < 0 for t in rows)} / {len(rows)}" if not legacy else "—"
+    out += f'<strong>{count}</strong></article></div>'
+    out += '<p>' + label(
+        "Current BTC valuation. Infrastructure and taxes excluded.",
+        "Valutazione BTC corrente. Infrastruttura e imposte escluse."
+    ) + '</p></section>'
+    return out
+
+
 def render(
     data,
     age,
@@ -865,24 +936,27 @@ def render(
             body += "<p>Aggregate snapshot only. Detail, exports and unsupported periods unavailable.</p>"
         if aggregate:
             gross, dev, routing, net = [aggregate[k] for k in KEYS]
-            body += cards(
-                [
-                    (k, money(v))
-                    for k, v in zip(
-                        ("Gross fees", "Developer", "Lightning cost", "Net revenue"),
-                        (gross, dev, routing, net),
-                    )
-                ]
-                + [
-                    ("Net / gross", f"{net * 100 / gross:.2f}%" if gross else None),
-                    (
-                        "Losses / settled",
-                        f"{sum(t['net_msat'] < 0 for t in rows)} / {len(rows)}"
-                        if not legacy
-                        else None,
-                    ),
-                ]
-            )
+            if view == "overview":
+                body += financial_overview(gross, dev, routing, net, rows, legacy, fiat)
+            else:
+                body += cards(
+                    [
+                        (k, money(v))
+                        for k, v in zip(
+                            ("Gross fees", "Developer", "Lightning cost", "Net revenue"),
+                            (gross, dev, routing, net),
+                        )
+                    ]
+                    + [
+                        ("Net / gross", f"{net * 100 / gross:.2f}%" if gross else None),
+                        (
+                            "Losses / settled",
+                            f"{sum(t['net_msat'] < 0 for t in rows)} / {len(rows)}"
+                            if not legacy
+                            else None,
+                        ),
+                    ]
+                )
         by_day = defaultdict(list)
         for d, r, t in detail:
             by_day[d[:10]].append(t)

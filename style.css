@@ -43,3 +43,24 @@ meter{width:100%;accent-color:#85cb31}
 @media(max-width:1050px){.grid{grid-template-columns:1fr}}
 @media(max-width:760px){aside{position:static;width:auto;padding:10px}aside h1{padding:2px 6px 9px}aside small{display:none}nav{display:flex;overflow:auto}nav a{padding:7px 10px;gap:5px;font-size:12px}main{margin:0;padding:0 12px 30px}header{flex-wrap:wrap}header small{font-size:10px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}article{padding:11px}strong{font-size:15px}h1{font-size:20px}}
 svg[role=img]{display:block;width:100%;min-width:470px}article:nth-of-type(2) svg .bar{fill:var(--gold)}
+
+/* Financial overview */
+.fin-it{display:none}
+.financial[data-lang=it] .fin-it{display:inline}
+.financial[data-lang=it] .fin-en{display:none}
+.fin-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.fin-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+.fin-grid strong{font-size:clamp(17px,2vw,29px)}
+.fin-grid small{display:block;margin-top:5px}
+.fin-gross strong{color:var(--ink)}
+.fin-cost strong{color:var(--gold)}
+.fin-negative strong{color:var(--loss)}
+.fin-net strong{color:var(--accent)}
+.fin-bar{display:flex;height:24px;overflow:hidden;border-radius:5px;margin:15px 0}
+.fin-retained{background:var(--accent)}
+.fin-routing{background:var(--gold)}
+.fin-developer{background:var(--loss)}
+.fin-row{display:grid;grid-template-columns:12px minmax(0,1fr) auto 65px;align-items:center;gap:10px;padding:8px 0}
+.fin-row i{width:10px;height:10px;border-radius:2px}
+.fin-row small{text-align:right}
+@media(max-width:760px){.fin-grid{grid-template-columns:1fr}.fin-row{gap:6px}}
