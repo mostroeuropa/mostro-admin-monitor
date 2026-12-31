@@ -403,7 +403,7 @@ def cards(pairs):
 def chart(title, series, unit, tr=lambda en, it: en):
     pairs = list(series.items())
     if not pairs:
-        return f"<article><h2>{esc(title)}</h2>{tr("No dated observations", "Nessun dato con data")}</article>"
+        return f'<article><h2>{esc(title)}</h2>{tr("No dated observations", "Nessun dato con data")}</article>'
     lo = min(0, min(series.values()))
     hi = max(0, max(series.values())) or 1
 
