@@ -69,12 +69,11 @@ class IncidentTests(unittest.TestCase):
     def test_recovery(self):
         self.event("lnd_rpc_failure", 100)
         incident.flush(self.db, 160)
-        self.assertEqual(
-            self.event("lnd_rpc_restored", 160), []
-        )
-        result = self.event("lnd_sync_restored", 180)
+        result = self.event("lnd_rpc_restored", 160)
+        self.assertTrue(incident.load(self.db)["closed"])
+        self.assertEqual(self.event("lnd_sync_restored", 180), [])
         self.assertEqual(result[0]["event"], "lnd_incident_recovered")
-        self.assertEqual(result[0]["incident_duration"], 80)
+        self.assertEqual(result[0]["incident_duration"], 60)
 
     def test_no_false_recovery(self):
         self.event("lnd_rpc_failure", 100)
@@ -203,6 +202,7 @@ class IncidentTests(unittest.TestCase):
     def test_health_recovery_after_warning(self):
         self.event("lnd_rpc_failure", 100)
         incident.flush(self.db, 160)
+        self.event("lnd_sync_failure", 164)
         self.event("lnd_rpc_restored", 165)
         result = self.event("lnd_health_ok", 170)
         self.assertEqual(len(result), 1)

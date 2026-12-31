@@ -1,9 +1,10 @@
 # Mostro Admin Monitor
 
-Mostro Admin Monitor v0.3.1 is an independent MostroEuropa project for
+Mostro Admin Monitor v0.4.0 RC is an independent MostroEuropa project for
 operators of a single Mostro P2P node. It uses Python 3.11 or 3.12, Linux
 and systemd. The Python application uses the standard library.
 
+- An optional [local operator console](DASHBOARD.md) with a single monthly trade summary, net earnings in sats and fiat, Lightning channel aliases, open disputes and CSV downloads.
 - A pinned dashboard and trade notifications in a verified private Telegram chat.
 - Detailed and Compact messages for trade milestones, with escrow, payout,
   bond and dispute information sourced from SQLite and allowlisted journal events.
@@ -85,3 +86,12 @@ asserting that the previous incident recovered.
 
 This feature uses the existing sanitized journal feed.
 It requires no additional LND RPC permissions.
+
+## Automatic Lightning channel aliases
+
+Channel aliases are refreshed automatically by the accounting
+collector. No manual mapping or additional service is required.
+Previously discovered aliases are retained for historical trades.
+
+The optional `/lnrpc.Lightning/ListChannels` permission enables
+automatic discovery. Accounting remains operational without it.

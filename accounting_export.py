@@ -39,6 +39,7 @@ def main():
             invoice = invoice[10:]
 
         orders.append({
+            **({"disputed": True} if row["status"] == "dispute" else {}),
             "ref": reference(key, b"order", row["id"]),
             "escrow": row["hash"],
             "invoice": invoice if invoice.lower().startswith("lnbc") else None,

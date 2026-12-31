@@ -1,0 +1,55 @@
+*{box-sizing:border-box}
+body{--bg:#101617;--panel:#192222;--line:#34423d;--ink:#f0f5f0;--muted:#a9bcb0;--accent:#b3ef51;--loss:#ff9089;--gold:#ffbd52;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;margin:0;color-scheme:dark}
+body.light{--bg:#edf1ee;--panel:white;--line:#cedbd1;--ink:#162520;--muted:#52635e;--accent:#366b12;--loss:#a32c20;--gold:#874f00;color-scheme:light}
+main{width:min(1320px,100%);margin:auto;padding:0 36px 32px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:24px 0;border-bottom:1px solid var(--line);margin-bottom:20px}
+h1{display:flex;align-items:center;gap:10px;font-size:23px;letter-spacing:1px;margin:0}
+h1 span{font-size:12px;letter-spacing:1.6px;color:var(--muted)}
+h2{font-size:19px;margin:0;letter-spacing:-.3px}
+a{color:var(--accent);text-decoration:none;font-weight:600}
+a:hover{text-decoration:underline}
+section{margin:26px 0}
+.section-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;flex-wrap:wrap}
+.section-title>span,.note,.snapshot,footer,small{color:var(--muted);font-size:13px}
+form{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
+label{color:var(--muted);font-size:12px;display:block;min-width:0}
+label[hidden]{display:none}
+select,input,button,.download{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 12px;display:block;max-width:100%;height:39px}
+button{background:#b3ef51;color:#142113;font-weight:750;cursor:pointer}
+.download{display:inline-flex;align-items:center;height:36px;font-size:12px}
+.actions,.pagination{display:flex;gap:10px;flex-wrap:wrap}
+.pagination{justify-content:flex-end;margin-top:12px}
+.hero-metrics,.cost-metrics,.cards,.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:12px}
+article,.scroll,.empty{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}
+.metric{display:flex;flex-direction:column;justify-content:center;min-height:110px;gap:5px}
+.metric>span{color:var(--muted);font-size:13px;font-weight:650}
+.metric strong{font-size:clamp(20px,2.4vw,36px);line-height:1.2;font-weight:750;overflow-wrap:anywhere;letter-spacing:-.7px}
+.hero-metrics .net{border:1px solid var(--accent);background:var(--panel)}
+.net strong,.net small{color:var(--accent)}
+.net small{font-size:22px;font-weight:700}
+.negative{border-color:var(--loss)}
+.negative strong,.loss{color:var(--loss)}
+.cost-metrics .metric{min-height:86px;padding:14px 20px}
+.cost-metrics .metric strong{font-size:21px}
+.note{margin:10px 0;line-height:1.5}
+.snapshot{margin-top:12px}
+.scroll{overflow:auto;padding:0}
+.chart-section article{padding:18px 20px}
+.chart-section h2{margin-bottom:6px}
+.chart-section .scroll{border:0;background:transparent}
+svg[role=img]{display:block;width:100%;min-width:470px;max-height:300px}
+.bar{fill:var(--accent)}.neg{fill:var(--loss)}rect:hover{fill:var(--gold)}
+svg path{stroke:var(--line)}svg text{fill:var(--muted);font:11px system-ui}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:14px}
+th,td{padding:12px 15px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px;background:var(--panel)}
+td:first-child,th:first-child{text-align:left}
+tr:last-child td{border-bottom:0}
+tr:hover{background:var(--bg)}
+.count{font-size:14px;color:var(--accent);margin-left:7px}
+.empty{color:var(--muted);margin:0}
+footer{padding-top:16px;border-top:1px solid var(--line)}
+.dist{display:grid;grid-template-columns:minmax(6em,1fr) 2fr auto;gap:10px;align-items:center;padding:5px 0}
+meter{width:100%;accent-color:var(--accent)}
+@media(max-width:850px){main{padding:0 18px 24px}.hero-metrics,.cost-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.hero-metrics .net,.hero-metrics .negative{grid-column:1/-1;grid-row:1}.metric strong{font-size:25px}}
+@media(max-width:480px){main{padding:0 12px 24px}header{padding:16px 0}h1{font-size:19px}h1 span{display:none}.hero-metrics,.cost-metrics{gap:8px}.metric{padding:13px;min-height:90px}.metric strong{font-size:21px}.net strong{font-size:32px}.cost-metrics .metric{padding:12px}.cost-metrics .metric strong{font-size:18px}.cost-metrics .metric:last-child{grid-column:1/-1}form{gap:8px}h2{font-size:17px}th,td{padding:10px}}

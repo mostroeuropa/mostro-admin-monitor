@@ -426,3 +426,23 @@ timers using the upgrade procedure documented above.
 
 A source rollback does not reverse previously delivered
 notifications or committed database transactions.
+
+## Optional operator console
+
+Follow [the isolated trial and systemd instructions](DASHBOARD.md) for versioned installation, configuration, read grants, upgrade and rollback. The dashboard uses its own account and release directory. Install it independently of the monitor. Existing sources work with reduced coverage. Deploy collector and incident tracking extensions only after a separate operational review.
+
+## Optional automatic channel discovery
+
+For granular accounting credentials, use the following RPC permissions:
+
+- `uri:/lnrpc.Lightning/DecodePayReq`
+- `uri:/lnrpc.Lightning/LookupInvoice`
+- `uri:/routerrpc.Router/TrackPaymentV2`
+- `uri:/lnrpc.Lightning/ListChannels` (optional)
+
+Use a dedicated accounting macaroon, separate from Mostro credentials.
+Creating or replacing this macaroon requires no LND restart.
+Validate the new credentials before switching the accounting service.
+
+Channel discovery supports legacy numeric channel IDs and newer
+LND SCIDs. Historical aliases are retained locally.
