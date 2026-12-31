@@ -1187,7 +1187,11 @@ def handler(summary, history, port, alias_path=None):
             }
             status = 200
             if url.path in assets:
-                body = Path(__file__).with_name(url.path[1:]).read_text()
+                body = (
+                    Path(__file__).with_name(url.path[1:])
+                    if Path(__file__).with_name(url.path[1:]).is_file()
+                    else Path(__file__).resolve().parent.parent / "static" / url.path[1:]
+                ).read_text()
                 mime = assets[url.path]
             elif url.path in ("/", "/accounting.csv", "/trades.csv"):
                 try:

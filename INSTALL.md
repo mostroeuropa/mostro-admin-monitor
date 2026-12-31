@@ -64,7 +64,7 @@ From the repository directory, as root:
     install -d -o root -g root -m 0755 \
         /opt/mostro-admin-monitor
 
-    for file in *.py; do
+    for file in src/*.py; do
         case "$file" in
             test_*) continue ;;
         esac
@@ -348,7 +348,7 @@ private and remove obsolete accounting feeds from the active directories.
 
 ## Synthetic staging
 
-Run the [staging procedure](STAGING.md) on a disposable Linux VM with systemd
+Run the [staging procedure](docs/STAGING.md) on a disposable Linux VM with systemd
 as PID 1. It uses a generated database, synthetic journal messages and local
 transport substitutes. Keep this VM isolated from production services.
 
@@ -429,7 +429,7 @@ notifications or committed database transactions.
 
 ## Optional operator console
 
-Follow [the isolated trial and systemd instructions](DASHBOARD.md) for versioned installation, configuration, read grants, upgrade and rollback. The dashboard uses its own account and release directory. Install it independently of the monitor. Existing sources work with reduced coverage. Deploy collector and incident tracking extensions only after a separate operational review.
+Follow [the isolated trial and systemd instructions](docs/DASHBOARD.md) for versioned installation, configuration, read grants, upgrade and rollback. The dashboard uses its own account and release directory. Install it independently of the monitor. Existing sources work with reduced coverage. Deploy collector and incident tracking extensions only after a separate operational review.
 
 ## Optional automatic channel discovery
 

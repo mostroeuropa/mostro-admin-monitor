@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-python3 -B -c 'import sys; from test_console import fixture,Path; fixture(Path(sys.argv[1]))' "$trial"
+python3 -B -c 'import sys; from tests.test_console import fixture,Path; fixture(Path(sys.argv[1]))' "$trial"
 python3 -B - "$trial" <<'PYDATA'
 import json, sys
 from pathlib import Path
@@ -32,7 +32,7 @@ for i, row in enumerate(data["trades"].values()):
 p.write_text(json.dumps(data))
 (root / "channel_aliases.json").write_text(json.dumps({"1001":"Demo ingress","1002":"Demo egress A","1003":"Demo egress B"}))
 PYDATA
-python3 -B dashboard.py --summary "$trial/summary.json" --history "$trial/history.db" --port 8766 &
+python3 -B src/dashboard.py --summary "$trial/summary.json" --history "$trial/history.db" --port 8766 &
 pid=$!
 base=http://127.0.0.1:8766
 for attempt in {1..30}; do

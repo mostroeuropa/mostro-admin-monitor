@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.4.1 - Repository Cleanup
+
+- Organize application modules under `src/`.
+- Move frontend assets into `static/`.
+- Consolidate automated tests under `tests/`.
+- Organize technical documentation under `docs/`.
+- Update installation and staging scripts.
+- Preserve existing installed service paths.
+- Clarify automatic Lightning channel alias discovery.
+- Preserve v0.4.0 financial dashboard functionality.
+
+
 ## 0.4.0 RC · Unreleased
 
 - Add a loopback console with nine views, persistent preferences, current spot valuations and filtered CSV reports.

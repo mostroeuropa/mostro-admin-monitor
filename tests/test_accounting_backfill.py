@@ -2,7 +2,7 @@
 import json,sqlite3,unittest,uuid
 from tools.backfill_accounting import apply
 import accounting as a
-from test_accounting import order,MockNode,NOW
+from tests.test_accounting import order,MockNode,NOW
 
 class BackfillTests(unittest.TestCase):
  def databases(self):

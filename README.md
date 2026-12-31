@@ -4,7 +4,7 @@ Mostro Admin Monitor v0.4.0 RC is an independent MostroEuropa project for
 operators of a single Mostro P2P node. It uses Python 3.11 or 3.12, Linux
 and systemd. The Python application uses the standard library.
 
-- An optional [local operator console](DASHBOARD.md) with a single monthly trade summary, net earnings in sats and fiat, Lightning channel aliases, open disputes and CSV downloads.
+- An optional [local operator console](docs/DASHBOARD.md) with a single monthly trade summary, net earnings in sats and fiat, Lightning channel aliases, open disputes and CSV downloads.
 - A pinned dashboard and trade notifications in a verified private Telegram chat.
 - Detailed and Compact messages for trade milestones, with escrow, payout,
   bond and dispute information sourced from SQLite and allowlisted journal events.
@@ -23,7 +23,7 @@ remain sensitive, and Telegram bot conversations lack end-to-end encryption.
 
 Follow the [installation guide](INSTALL.md), including the synthetic staging
 procedure. Run the test suite with `python3 -B -m unittest discover -v`.
-See [architecture](ARCHITECTURE.md), [security](SECURITY.md) and
+See [architecture](docs/ARCHITECTURE.md), [security](SECURITY.md) and
 [changes](CHANGELOG.md). The project is available under the [MIT license](LICENSE).
 
 ## Notification format
@@ -58,7 +58,7 @@ after their operational marker disappears, without requesting a new invoice.
 Only independently verified LND success is counted; failed retries, unknown
 states and ambiguous associations are excluded. Accounting notifications have
 persistent claims and Telegram receipts rather than blind resend after a crash.
-See [ARCHITECTURE](ARCHITECTURE.md), [INSTALL](INSTALL.md) and [SECURITY](SECURITY.md).
+See [ARCHITECTURE](docs/ARCHITECTURE.md), [INSTALL](INSTALL.md) and [SECURITY](SECURITY.md).
 All regression fixtures are generated synthetic data; no deployment snapshots
 or operator-specific recovery exceptions are included.
 

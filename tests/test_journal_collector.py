@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from journal_collector import collect, build_command
 from journal_store import connect, checkpoint
-from test_journal_store import record
+from tests.test_journal_store import record
 
 KEY = b"x" * 32
 
