@@ -25,7 +25,7 @@ create_user() {
 
 install_app() {
     install -d -o root -g root -m 0755 "$app"
-    for file in *.py; do
+    for file in src/*.py; do
         case "$file" in test_*) continue ;; esac
         install -o root -g root -m 0644 "$file" "$app/"
     done
@@ -205,7 +205,7 @@ console=/opt/mostro-dashboard/current
 inputs=/var/lib/mostro-dashboard-test
 install -d -m 0755 "$console"
 install -d -m 0750 -g mostro-dashboard "$inputs"
-install -m 0644 dashboard.py accounting.py trade_details.py payment_methods.py style.css prefs.js mark.svg "$console/"
+install -m 0644 src/dashboard.py src/accounting.py src/trade_details.py src/payment_methods.py static/style.css static/prefs.js static/mark.svg "$console/"
 install -m 0440 -g mostro-dashboard "$accounting_output" "$inputs/summary.json"
 install -m 0440 -g mostro-dashboard "$monitor/admin_events.db" "$inputs/history.db"
 printf 'SUMMARY=%s/summary.json\nHISTORY=%s/history.db\n' "$inputs" "$inputs" >/etc/mostro-dashboard.env

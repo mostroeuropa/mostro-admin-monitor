@@ -17,7 +17,7 @@ from urllib.error import HTTPError
 import accounting as a
 import dashboard as d
 import lnd_incidents as incidents
-from test_accounting import order, MockNode, NOW
+from tests.test_accounting import order, MockNode, NOW
 
 
 def fixture(root):

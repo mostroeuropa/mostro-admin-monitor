@@ -15,7 +15,7 @@ To exercise the UI without operational data, use a temporary directory and synth
 
     work=$(mktemp -d)
     python3 -B -c 'from test_console import fixture, Path; import sys; fixture(Path(sys.argv[1]))' "$work"
-    python3 -B dashboard.py --summary "$work/summary.json" --history "$work/history.db" --port 8766
+    python3 -B src/dashboard.py --summary "$work/summary.json" --history "$work/history.db" --port 8766
 
 Forward the port from a workstation with `ssh -N -L 127.0.0.1:8766:127.0.0.1:8766 operator@example.org`. Visit http://127.0.0.1:8766/?currency=SATS&period=lifetime and choose a period at the top of the summary. Stop the trial with Ctrl-C. For a read-only trial against existing sources use the permanent service on a spare port. Leave the existing monitor and collector unchanged.
 
@@ -28,7 +28,7 @@ Use a separate system account with no login, supplementary groups or secrets. Ru
     version=$(git rev-parse HEAD)
     target=/opt/mostro-dashboard/$version
     install -d -m 0755 "$target"
-    install -m 0644 dashboard.py accounting.py trade_details.py payment_methods.py style.css prefs.js mark.svg "$target/"
+    install -m 0644 src/dashboard.py src/accounting.py src/trade_details.py src/payment_methods.py static/style.css static/prefs.js static/mark.svg "$target/"
     ln -s "$version" /opt/mostro-dashboard/current
     install -m 0644 systemd/mostro-admin-dashboard.service /etc/systemd/system/
     install -m 0644 examples/dashboard.env.example /etc/mostro-dashboard.env
@@ -70,20 +70,34 @@ For optional legacy enrichment set `ACCOUNTING_CHANNEL_RECHECK=1` in the collect
 - Schema 1 and 2 snapshots retain the original four aggregate periods. Aggregate-only snapshots cannot supply arbitrary periods, other time zones or a ledger CSV. Incompatible or corrupt data returns HTTP 503. A missing row date is never inferred from last_seen.
 - Accounting uses verified escrow settlement dates. Net equals gross less developer and routing fees. The margin denominator is gross fees. Accounting CSV uses integer msat. The main financial tiles show precise sats and current fiat value when available. Sum the detail once. Daily net revenue is shown on the summary. Reconciliation coverage is lifetime because unresolved orders have no verified settlement time.
 - Completed trade count and volume use the observed success date, falling back only to a verified escrow settlement date. Undated completed orders appear only in lifetime. Lifetime count comes from the accounting input, while recorded volume comes from observed trade history; differences and missing amounts are disclosed. Financial totals continue to use verified escrow settlement dates, so the two date bases can differ near a period boundary. Creation to take is waiting time. Take to success measures a complete trade. Take to release is a separate interval. Legacy history stores one latest observation per order and cannot reconstruct earlier attempts. Advertised payment labels do not identify the method actually used. CSV contains all matches without the current conversion.
-- The optional collector update requires accounting.py and accounting_export.py together. No new RPC permissions are needed. Fresh verifications include balanced settled ingress and successful egress shards, identified by channel number. Outbound principal excludes route costs. Failed payment candidates and failed HTLC attempts are distinct. Only observed legs of reconciled trades are counted. Missing parts remain unattributed. Existing verified cache entries are preserved without automatic replay.
+- The optional collector update requires accounting.py and accounting_export.py together. Automatic alias discovery requires ListChannels permission. Fresh verifications include balanced settled ingress and successful egress shards, identified by channel number. Outbound principal excludes route costs. Failed payment candidates and failed HTLC attempts are distinct. Only observed legs of reconciled trades are counted. Missing parts remain unattributed. Existing verified cache entries are preserved without automatic replay.
 - For disputed orders, spare lookupinvoice budget permits a hash-checked OPEN expiry from creation_date plus expiry. ACCEPTED has no reliable wall-clock HTLC deadline here. Check Bosstro immediately. The summary displays only open dispute observations, independently of the selected date range. Confirm the current state in Bosstro. Incident monitoring remains in the backend but is not part of this summary. The monitor update to lnd_incidents.py creates lnd_incident_history and seeds the latest state. Previous binaries can ignore the extra table and fields. Roll back those components separately as a matched version without dropping tables or clearing the cache.
 - Quotes are indicative current values. A recent Kraken EUR snapshot takes priority. Coinbase receives only the requested public BTC currency pair. Cache duration is five minutes, timeout three seconds, HTTP 429 pauses requests for five minutes and stale values expire after one hour. SATS disables requests. Quotes are unavailable when providers cannot supply a valid pair. A last observation older than 15 minutes is marked stale.
 - The local monogram and UI are original MIT assets. The project site at https://mostro.network/ and its client documentation are linked for attribution and Bosstro. No redistribution permission for official artwork or video was confirmed. No external assets load automatically.
 
 ## Channel aliases
 
-The dashboard does not contact LND and the restricted collector macaroon is unchanged. For human-readable channel names, supply a local JSON object mapping decimal channel IDs (strings) to peer aliases. The default lookup is `channel_aliases.json` beside the dashboard's **actual** summary file, including when a read-only replica is used; `--aliases /path/to/channel_aliases.json` can override it.
+Channel aliases are discovered automatically by the accounting
+collector using the LND ListChannels RPC.
 
-On a trusted host already authorized to run `lncli listchannels`, pipe its JSON response into the helper (adapt the command to the local LND installation):
+Restricted accounting macaroons must additionally include:
 
-    lncli listchannels | python3 -B tools/update_channel_aliases.py /private/path/channel_aliases.json
+    uri:/lnrpc.Lightning/ListChannels
 
-The helper preserves known historical aliases, updates current aliases and writes atomically with private permissions. Transfer only the mapping to the dashboard host if separate. Install it with mode 0440 and the dashboard's dedicated group; repeat when channels or peer names change. Do not copy the full LND response, macaroon, or peer public keys. Never commit the mapping to Git. Unmapped channels remain explicitly identified by channel number rather than guessed names. Identical aliases on different physical channels are disambiguated. Counts are distinct trades per channel, not HTLC parts. Both inbound and outbound counts and principal volumes are reported; outbound includes developer payments. Attribution may be incomplete on historical settlements.
+Preserve all existing required permissions when creating a
+replacement macaroon. No LND restart is required.
+
+The dashboard receives aliases through the sanitized accounting
+summary and does not require direct access to LND.
+
+Historical aliases are retained in the collector cache.
+A local alias mapping remains available as an optional fallback.
+
+Expandable trade details show incoming escrow channels and
+outgoing payment channels, including developer payments.
+Missing historical attribution is explicitly identified.
+
+Never commit credentials or real channel mappings to Git.
 
 ## Migrating a legacy schema-1 accounting ledger
 
@@ -100,7 +114,7 @@ Keep all snapshots and staging state outside the repository.
 
 ```sh
 umask 077
-python3 -B legacy_accounting.py prepare \
+python3 -B src/legacy_accounting.py prepare \
   --source-db "$LAB/state/accounting.db" \
   --feed "$LAB/input/orders.json" \
   --target "$LAB/v2-stage"
@@ -120,7 +134,7 @@ offline check initially returns exit 2 (not ready); it does not edit the
 staging database or use the network.
 
 ```sh
-python3 -B legacy_accounting.py check --target "$LAB/v2-stage"
+python3 -B src/legacy_accounting.py check --target "$LAB/v2-stage"
 ```
 
 Only after the offline baseline is accepted, run bounded verification
@@ -130,7 +144,7 @@ configuration (`LND_CLI`, `LND_RPC_SERVER`, `LND_TLS_CERT`,
 collector against the stage. For example:
 
 ```sh
-python3 -B legacy_accounting.py verify --target "$LAB/v2-stage" --rpc-budget 12
+python3 -B src/legacy_accounting.py verify --target "$LAB/v2-stage" --rpc-budget 12
 ```
 
 Repeat deliberately as needed, respecting retry backoff. The command

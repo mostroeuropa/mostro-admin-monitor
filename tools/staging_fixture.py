@@ -22,7 +22,7 @@ def hex_hash(value):
 
 
 def create_fixture():
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(ROOT / "src" if (ROOT / "src").is_dir() else ROOT))
     from trade_details import BOND_FIELDS, ORDER_FIELDS
 
     with closing(sqlite3.connect(DATABASE)) as db, db:
@@ -72,7 +72,7 @@ def mock_monitor():
         return BytesIO(json.dumps(dict(ok=True, result=result)).encode())
 
     urllib.request.urlopen = telegram
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(ROOT / "src" if (ROOT / "src").is_dir() else ROOT))
     sys.argv = ["runner.py", "--send"]
     runpy.run_path(str(ROOT / "runner.py"), run_name="__main__")
 

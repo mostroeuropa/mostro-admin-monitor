@@ -3,7 +3,7 @@ import unittest
 
 from events import detect_events
 from notifications import render_notification
-from test_notifications import snapshot, REF, STAMP
+from tests.test_notifications import snapshot, REF, STAMP
 
 
 def payout_snapshot(failed=0, attempts=0):

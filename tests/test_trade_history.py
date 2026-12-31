@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from queue_store import connect, ingest
-from test_notifications import snapshot, REF
+from tests.test_notifications import snapshot, REF
 
 
 class HistoryTests(unittest.TestCase):

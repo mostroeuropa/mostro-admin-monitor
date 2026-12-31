@@ -10,7 +10,7 @@ import queue_store
 
 from journal_feed import publish, load
 from notifications import render_notification
-from test_journal_store import record
+from tests.test_journal_store import record
 
 KEY = b"x" * 32
 
