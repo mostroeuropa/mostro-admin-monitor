@@ -596,6 +596,37 @@ def load_aliases(path):
         return {}
 
 
+
+def trade_channel_details(trade, aliases, tr):
+    evidence = trade.get("lightning") or {}
+    lines = []
+    for side, en, it in (
+        ("in", "Incoming", "Ingresso"),
+        ("out", "Outgoing", "Uscita"),
+    ):
+        names = []
+        for part in evidence.get(side, []):
+            channel = part["channel"]
+            name = aliases.get(channel) or (
+                tr("Unknown channel", "Canale sconosciuto")
+                + " (" + str(channel) + ")"
+            )
+            if name not in names:
+                names.append(name)
+        value = ", ".join(names) or tr(
+            "Not available", "Non disponibile"
+        )
+        lines.append(
+            "<div><strong>" + esc(tr(en, it))
+            + ":</strong> " + esc(value) + "</div>"
+        )
+    return (
+        '<details class="trade-channels"><summary>'
+        + esc(tr("Channels", "Canali"))
+        + "</summary>" + "".join(lines) + "</details>"
+    )
+
+
 def channel_ranking(rows, aliases, tr):
     channels = defaultdict(Counter)
     covered = 0
@@ -637,8 +668,8 @@ def channel_ranking(rows, aliases, tr):
         ("Channel alias", "Alias canale"), ("Trades", "Scambi"),
         ("In trades", "Scambi in"), ("Out trades", "Scambi out"),
         ("In sat", "Entrata sat"), ("Out sat", "Uscita sat"), ("Routing sat", "Costi sat"))), out) + '<p class="note">' + esc(tr(
-        f"Channel data for {covered} of {len(rows)} verified trades; outgoing includes developer payments. Unknown aliases need a local map.",
-        f"Dati canali per {covered} su {len(rows)} scambi verificati; uscite incluse fee sviluppatori. Gli alias mancanti richiedono la mappa locale."
+        f"Channel data for {covered} of {len(rows)} verified trades; outgoing includes developer payments. Unknown aliases are shown with their channel ID.",
+        f"Dati canali per {covered} su {len(rows)} scambi verificati; uscite incluse fee sviluppatori. Gli alias mancanti sono mostrati con l'identificativo del canale."
     )) + '</p>'
 
 
@@ -1034,9 +1065,7 @@ def render(
     body += '<section class="chart-section">' + chart(tr("Daily net earnings", "Guadagno netto giornaliero"),
         {d: Decimal(v) / 1000 for d, v in sorted(by_day.items())}, "sat", tr) + '</section>'
     body += '<section><div class="section-title"><h2>' + tr("Most used Lightning channels", "Canali Lightning più utilizzati") + '</h2></div>'
-    body += channel_ranking(
-        rows,
-        {**(aliases or {}), **{
+    resolved_aliases = {**(aliases or {}), **{
             int(k): v for k, v in
             data.get("channel_aliases", {}).items()
             if isinstance(k, str)
@@ -1045,9 +1074,8 @@ def render(
             and isinstance(v, str)
             and 0 < len(v.strip()) <= 128
             and all(c.isprintable() for c in v)
-        }},
-        tr
-    ) if not legacy else '<p>' + tr("No channel details.", "Dettagli canali non disponibili.") + '</p>'
+        }}
+    body += channel_ranking(rows, resolved_aliases, tr) if not legacy else '<p>' + tr("No channel details.", "Dettagli canali non disponibili.") + '</p>'
     body += '</section><section><div class="section-title"><h2>' + tr("Open disputes", "Dispute in corso") + f' <span class="count">{len(disputes)}</span></h2></div>'
     if disputes:
         body += table(tuple(tr(en,it) for en,it in (
@@ -1069,11 +1097,22 @@ def render(
     if not legacy:
         body += f'<a class="download" href="/accounting.csv?{esc(urlencode(base))}">CSV · {tr("Earnings", "Ricavi")}</a>'
     body += '</div></div>'
-    body += table(tuple(tr(en,it) for en,it in (
+    history_html = table(tuple(tr(en,it) for en,it in (
         ("Completed", "Completato"), ("Reference", "Riferimento"), ("Side", "Tipo"),
         ("Fiat", "Fiat"), ("Currency", "Valuta"), ("Sats", "Sats"),
         ("Payment method", "Pagamento"), ("Duration", "Durata"), ("Net sat", "Netto sat"))),
         [(r[14] or stamp(accounting.get(r[1],{}).get("settled_at"),tz), r[1], r[2], r[5], r[4], r[6], r[7], r[10], r[19]) for r in completed_rows[offset:offset+10]])
+
+    for r in completed_rows[offset:offset+10]:
+        cell = "<td>" + esc(r[1]) + "</td>"
+        expanded = (
+            "<td>" + esc(r[1])
+            + trade_channel_details(
+                accounting.get(r[1], {}), resolved_aliases, tr
+            ) + "</td>"
+        )
+        history_html = history_html.replace(cell, expanded, 1)
+    body += history_html
     body += '<div class="pagination">'
     if int(q["page"]) > 1:
         body += f'<a href="{link(base, page=int(q["page"])-1)}">← {tr("Previous", "Precedente")}</a>'
