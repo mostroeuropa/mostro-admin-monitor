@@ -4,7 +4,7 @@ Mostro Admin Monitor v0.4.0 RC is an independent MostroEuropa project for
 operators of a single Mostro P2P node. It uses Python 3.11 or 3.12, Linux
 and systemd. The Python application uses the standard library.
 
-- An optional [local operator console](DASHBOARD.md) with read-only trade history, settlement reports, Lightning attribution, incident history and CSV downloads.
+- An optional [local operator console](DASHBOARD.md) with a single monthly trade summary, net earnings in sats and fiat, Lightning channel aliases, open disputes and CSV downloads.
 - A pinned dashboard and trade notifications in a verified private Telegram chat.
 - Detailed and Compact messages for trade milestones, with escrow, payout,
   bond and dispute information sourced from SQLite and allowlisted journal events.

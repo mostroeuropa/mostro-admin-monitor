@@ -31,7 +31,7 @@ PUBLIC_EMAILS = {
     b"mostroeuropa@users.noreply.github.com",
     b"320993947+mostroeuropa@users.noreply.github.com",
 }
-COMMIT_IDENTITY = re.compile(rb"^MostroEuropa(?: P2P)? <([^>]+)> \d+ [+-]\d{4}$")
+COMMIT_IDENTITY = re.compile(rb"^(?:MostroEuropa(?: P2P)?|mostroeuropa) <([^>]+)> \d+ [+-]\d{4}$")
 
 
 def git(*args):

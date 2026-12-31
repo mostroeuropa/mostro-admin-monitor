@@ -121,17 +121,71 @@ class Console(unittest.TestCase):
         for v in d.VIEWS:
             page = self.get("/?period=lifetime&view=" + v)
             self.assertNotIn("<script>", page)
-            self.assertIn(v.title(), page)
-            if v == "trades":
-                self.assertIn("&lt;script&gt;", page)
-                self.assertIn("1m 30s", page)
-                self.assertIn("Next", page)
-            if v == "health":
-                self.assertIn("lnd_rpc_restored", page)
-            if v == "disputes":
-                self.assertIn("D" * 24, page)
+            self.assertIn("Trade summary", page)
+            self.assertNotIn("<aside>", page)
+            self.assertNotIn("lnd_rpc_restored", page)
+            self.assertIn("&lt;script&gt;", page)
+            self.assertIn("1m 30s", page)
+            self.assertIn("Next", page)
+            self.assertIn("Open disputes", page)
+            self.assertIn("3,048.430 sat", page)
+            self.assertIn("2.44 EUR", page)
         self.assertEqual(before, self.db.read_bytes())
         self.assertEqual(len(list(self.root.iterdir())), 2)
+
+    def test_period_aliases_and_disputes(self):
+        ref = "0" * 24
+        now = int(datetime.now(timezone.utc).timestamp())
+        today = datetime.now(timezone.utc).date().isoformat()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            status, payload = db.execute("SELECT status,payload FROM trade_history WHERE ref=?", (ref,)).fetchone()
+            payload = json.loads(payload)
+            payload["created_at"] = now - 7 * 86400
+            payload["disputes"].append(dict(status="resolved", ref="F"*24))
+            db.execute("UPDATE trade_history SET payload=? WHERE ref=?", (json.dumps(payload), ref))
+            db.execute("INSERT INTO trade_history VALUES(?,?,?,?)", ("A"*24, "success", json.dumps(dict(amount=5000,success_at=now-1,created_at=now-86400)), datetime.now(timezone.utc).isoformat()))
+        t = self.data["trades"][ref]
+        t.update(incoming_msat=1000000, outgoing_msat=900000, lightning=dict(
+            **{"in":[dict(channel=101,amount_msat=1000000,fee_msat=0)],
+               "out":[dict(channel=102,amount_msat=300000,fee_msat=200),
+                      dict(channel=102,amount_msat=600000,fee_msat=300)]}))
+        self.summary.write_text(json.dumps(self.data))
+        (self.root/"channel_aliases.json").write_text(json.dumps({"101":"Example In", "102":"Example <Out>"}))
+        page = self.get("/?period=custom&start="+today+"&end="+today+"&lang=it")
+        self.assertIn("Scambi completati</span><strong>2", page)
+        self.assertIn("Guadagno netto scambi", page)
+        self.assertIn("Example &lt;Out&gt;</td><td>1</td><td>0</td><td>1", page)
+        self.assertIn("Example In", page)
+        self.assertNotIn("resolved</td>", page)
+        self.assertIn("Dispute in corso <span class=\"count\">1", page)
+        self.assertIn("Scambi con ricavi verificati nel periodo: 1", page)
+        future = self.get("/?period=custom&start=2099-01-01&end=2099-01-01")
+        self.assertIn("Completed trades</span><strong>0", future)
+        self.assertIn('Open disputes <span class="count">1', future)
+
+    def test_alias_map_invalid_and_duplicates(self):
+        path = self.root / "channel_aliases.json"
+        path.write_text('{"101":"Same","102":"Same","1":"\\n","not-id":"bad"}')
+        aliases = d.load_aliases(path)
+        self.assertEqual(aliases, {101:"Same",102:"Same"})
+        row = dict(gross_msat=10, developer_msat=0, routing_msat=0, net_msat=10,
+                   incoming_msat=1000, outgoing_msat=1000, lightning={
+                   "in":[dict(channel=101,amount_msat=1000,fee_msat=0)],
+                   "out":[dict(channel=102,amount_msat=1000,fee_msat=0)]})
+        page = d.channel_ranking([row],aliases,lambda en,it:en)
+        self.assertIn("Same (101)", page)
+        self.assertIn("Same (102)", page)
+        path.write_text("{")
+        self.assertEqual(d.load_aliases(path), {})
+
+    def test_alias_helper(self):
+        from tools.update_channel_aliases import merge
+        old = {"45":"Historical"}
+        result = merge(old, {"channels":[{"chan_id":"18446744073709551615","peer_alias":"Example"}]})
+        self.assertEqual(result, {"45":"Historical","18446744073709551615":"Example"})
+        with self.assertRaises(ValueError):
+            merge(old, {"channels":[{"chan_id":"45"}]})
+        self.assertEqual(old, {"45":"Historical"})
 
     def test_csv(self):
         def read(path):

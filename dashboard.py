@@ -188,6 +188,7 @@ OPTIONS = dict(
     period=RANGES,
     theme=("dark", "light"),
     currency=CURRENCIES,
+    lang=("en", "it"),
     tz=ZONES,
     refresh=("0", "30", "60", "300", "900"),
     sort=("newest", "oldest", "largest", "smallest"),
@@ -196,7 +197,8 @@ DEFAULT = dict(
     view="overview",
     period="month",
     theme="dark",
-    currency="SATS",
+    currency="EUR",
+    lang="en",
     tz="UTC",
     refresh="0",
     sort="newest",
@@ -398,10 +400,10 @@ def cards(pairs):
     )
 
 
-def chart(title, series, unit):
+def chart(title, series, unit, tr=lambda en, it: en):
     pairs = list(series.items())
     if not pairs:
-        return f"<article><h2>{esc(title)}</h2>No dated observations</article>"
+        return f"<article><h2>{esc(title)}</h2>{tr("No dated observations", "Nessun dato con data")}</article>"
     lo = min(0, min(series.values()))
     hi = max(0, max(series.values())) or 1
 
@@ -422,7 +424,7 @@ def chart(title, series, unit):
         svg += f'<rect class="{"neg" if v < 0 else "bar"}" x="{x - min(17, step * 0.36)}" y="{min(y(0), y(v))}" width="{min(34, step * 0.72)}" height="{max(1 if v else 0, abs(y(0) - y(v)))}"><title>{esc(day)} · {esc(v)} {unit}</title></rect>'
         if i % max(1, int(90 / step) + 1) == 0:
             svg += f'<text x="{x}" y="178" text-anchor="middle">{esc(day)}</text>'
-    return f'<article><h2>{esc(title)}</h2><small>■ {unit} / observed day · red = negative</small><div class="scroll">{svg}</svg></div></article>'
+    return f'<article><h2>{esc(title)}</h2><small>{unit} · {tr("red = negative", "rosso = perdita")}</small><div class="scroll">{svg}</svg></div></article>'
 
 
 def distribution(title, series):
@@ -579,6 +581,67 @@ def lightning_panel(rows):
     )
 
 
+def load_aliases(path):
+    """Optional operator-managed local mapping; no Lightning RPC or network."""
+    try:
+        with Path(path).open("rb") as f:
+            raw = json.loads(f.read(1024 * 1024 + 1))
+        if not isinstance(raw, dict):
+            return {}
+        return {int(k): v.strip() for k, v in raw.items()
+                if re.fullmatch(r"[1-9][0-9]{0,19}", k)
+                and int(k) < 2**64 and isinstance(v, str)
+                and 0 < len(v.strip()) <= 128 and all(c.isprintable() for c in v)}
+    except (OSError, ValueError, TypeError, RecursionError):
+        return {}
+
+
+def channel_ranking(rows, aliases, tr):
+    channels = defaultdict(Counter)
+    covered = 0
+    for t in rows:
+        ev = t.get("lightning")
+        if not ev:
+            continue
+        covered += 1
+        for side, key in (("in", "incoming_msat"), ("out", "outgoing_msat")):
+            seen = set()
+            parts = ev[side]
+            if (sum(p["amount_msat"] for p in parts) > t[key]
+                    or sum(p["fee_msat"] for p in parts) > (t["routing_msat"] if side=="out" else 0)):
+                raise ValueError("Invalid channel attribution")
+            for p in parts:
+                c = p["channel"]
+                if any(type(p[k]) is not int or p[k] < 0 for k in ("channel","amount_msat","fee_msat")) or not c:
+                    raise ValueError("Invalid channel part")
+                v = channels[c]
+                v[side] += p["amount_msat"]
+                if side == "out":
+                    v["fees"] += p["fee_msat"]
+                seen.add(c)
+            for c in seen:
+                channels[c][side+"_trades"] += 1
+        for c in {p["channel"] for side in ("in","out") for p in ev[side]}:
+            channels[c]["trades"] += 1
+    # Separate physical channels even when their peer aliases are identical.
+    counts = Counter(aliases.get(c) for c in channels if aliases.get(c))
+    out = []
+    for c, v in sorted(channels.items(), key=lambda cv: (-cv[1]["trades"], -(cv[1]["in"]+cv[1]["out"]), cv[0])):
+        alias = aliases.get(c)
+        name = alias or tr("Alias unavailable", "Alias non disponibile")
+        if not alias or counts[alias] > 1:
+            name += " (" + str(c) + ")"
+        out.append((name, v["trades"], v["in_trades"], v["out_trades"],
+                    sats(v["in"]), sats(v["out"]), sats(v["fees"])))
+    return table(tuple(tr(en,it) for en,it in (
+        ("Channel alias", "Alias canale"), ("Trades", "Scambi"),
+        ("In trades", "Scambi in"), ("Out trades", "Scambi out"),
+        ("In sat", "Entrata sat"), ("Out sat", "Uscita sat"), ("Routing sat", "Costi sat"))), out) + '<p class="note">' + esc(tr(
+        f"Channel data for {covered} of {len(rows)} verified trades; outgoing includes developer payments. Unknown aliases need a local map.",
+        f"Dati canali per {covered} su {len(rows)} scambi verificati; uscite incluse fee sviluppatori. Gli alias mancanti richiedono la mappa locale."
+    )) + '</p>'
+
+
 def select(q, k, values):
     return (
         f'<label>{esc(k.title())}<select name="{k}">'
@@ -679,6 +742,7 @@ def render(
     fetch_rates=False,
     operations=None,
     route="/",
+    aliases=None,
 ):
     q = {
         **DEFAULT,
@@ -688,6 +752,8 @@ def render(
         **(query or {}),
     }
     view = q["view"]
+    period = q["period"]
+    tr = lambda en, it: it if q["lang"] == "it" else en
     tz = ZoneInfo(q["tz"])
     now = datetime.now(tz)
     start, end = bounds(q, now.date())
@@ -754,6 +820,8 @@ def render(
     seen_times = []
     missing = 0
     unknown_volume = 0
+    undated_completed = 0
+    settlement_fallback = 0
     for ref, s, t, seen in records:
         ref = reference(ref)
         created = stamp(t.get("created_at"), tz)
@@ -777,6 +845,8 @@ def render(
                 "in-dispute",
                 "disputed",
             )
+            if not active:
+                continue
             hold = data.get("holds", {}).get(ref, {})
             expiry = hold.get("expires_at") if hold.get("state") == "OPEN" else None
             urgent = active and (
@@ -814,22 +884,27 @@ def render(
                 choices[k].add(v)
         if not created:
             missing += 1
-        basis=created
-        if view=="trades" and q.get("status")=="completed" and s in COMPLETED:
-            basis=stamp(t.get("success_at"),tz) or stamp(accounting.get(ref,{}).get("settled_at"),tz) or created
+        success_date = stamp(t.get("success_at"), tz) if s in COMPLETED else None
+        settlement_date = stamp(accounting.get(ref, {}).get("settled_at"), tz)
+        # Never use order creation or refreshed last_seen as completion.
+        basis = (success_date or settlement_date) if s in COMPLETED else created
+        if s in COMPLETED and not basis:
+            undated_completed += 1
         if not matches(basis) and operations is not None:
             continue
         states[s] += 1
         if s in COMPLETED:
+            if not success_date and settlement_date:
+                settlement_fallback += 1
             if type(amount) is int and amount > 0:
                 volume += amount
-                if created:
-                    daily[created[:10]] += amount
+                if basis:
+                    daily[basis[:10]] += amount
             else:
                 unknown_volume += 1
             if type(original) is int and original > 0:
                 volumes[code or "Unknown"] += original
-        if any(
+        if route == "/trades.csv" and any(
             q.get(k, "all") != "all"
             and v != q[k]
             and not (k == "status" and q[k] == "completed" and s in COMPLETED)
@@ -885,218 +960,119 @@ def render(
     )
     if route == "/trades.csv":
         return export(TRADE_HEADERS[:-1], [row[:-1] for row in trade_rows])
-    base = {k: v for k, v in q.items() if k not in (*FILTERS, "page", "sort")}
-    nav = "".join(
-        f'<a class="{"active" if view == k else ""}" href="{link(base, view=k)}"><b>{symbol}</b>{k.title()}</a>'
-        for k, symbol in VIEWS.items()
-    )
-    form = f'<form><input type="hidden" name="view" value="{view}">'
-    for k in ("period", "currency", "theme", "tz", "refresh"):
-        if k in ("period", "currency") or view == "settings":
-            form += select(q, k, OPTIONS[k])
-        else:
-            form += f'<input type="hidden" name="{k}" value="{esc(q[k])}">'
-    for k in ("month", "start", "end"):
-        form += f'<label>{k.title()}<input type="{"month" if k == "month" else "date"}" name="{k}" value="{esc(q.get(k, ""))}"></label>'
-    if view == "trades":
-        choices["status"].add("completed")
-        for k in FILTERS:
-            form += select(q, k, ["all", *sorted(choices[k])])
-        form += select(q, "sort", OPTIONS["sort"])
-    form += (
-        "<button>Save defaults</button></form>"
-        if view == "settings"
-        else "<button>Apply</button></form>"
-    )
+    # All historical view URLs now lead to the same operator summary.
+    base = {k: v for k, v in q.items() if k not in (*FILTERS, "page", "sort", "view")}
+    base["view"] = "overview"
+    form = '<form class="filters"><input type="hidden" name="view" value="overview">'
+    period_labels = dict(zip(RANGES, (
+        tr("Today", "Oggi"), tr("Last 7 days", "Ultimi 7 giorni"),
+        tr("Current month", "Mese corrente"), tr("All time", "Tutto lo storico"),
+        tr("This week", "Settimana corrente"), tr("This year", "Anno corrente"),
+        tr("Choose month", "Scegli mese"), tr("Custom dates", "Date personalizzate"),
+    )))
+    def dropdown(name, label, values):
+        return f'<label>{esc(label)}<select name="{name}">' + "".join(
+            f'<option value="{esc(k)}" {"selected" if q.get(name) == k else ""}>{esc(v)}</option>'
+            for k, v in values
+        ) + "</select></label>"
+    form += dropdown("period", tr("Period", "Periodo"), period_labels.items())
+    form += dropdown("currency", tr("Currency", "Valuta"), [(v, v) for v in CURRENCIES])
+    form += dropdown("lang", tr("Language", "Lingua"), [("en", "English"), ("it", "Italiano")])
+    for k in ("theme", "tz", "refresh"):
+        form += f'<input type="hidden" name="{k}" value="{esc(q[k])}">'
+    for k, label in (("month", tr("Month", "Mese")), ("start", tr("From", "Dal")), ("end", tr("To", "Al"))):
+        form += f'<label>{label}<input type="{"month" if k == "month" else "date"}" name="{k}" value="{esc(q.get(k, ""))}"></label>'
+    form += f'<button>{tr("Apply", "Applica")}</button></form>'
 
-    def freshness(seconds):
-        if seconds is None or seconds < -30:
-            return "Unknown"
-        return ("Stale · " if seconds > 900 else "Recent · ") + format_duration(
-            max(0, int(seconds))
-        )
+    def metric(label, primary, secondary="", cls=""):
+        return (f'<article class="metric {cls}"><span>{esc(label)}</span>'
+                f'<strong>{esc(primary)}</strong>'
+                + (f'<small>{esc(secondary)}</small>' if secondary else "") + "</article>")
 
-    health = cards(
-        [
-            ("Accounting", freshness(age)),
-            (
-                "Last order observation",
-                freshness(now.timestamp() - max(seen_times) if seen_times else None),
-            ),
-            ("LND incidents · all", len(incidents)),
-            ("Dispute observations · all", len(disputes)),
-        ]
-    )
-    coverage = f"{data['reconciled']} / {data['completed']}"
-    body = ""
-    if view in ("overview", "accounting", "reports"):
-        body += f"<h2>Escrow settlements · {esc(period.replace('_', ' '))}</h2><p>Lifetime reconciliation {coverage} · {data['completed'] - data['reconciled']} unresolved. Net excludes infrastructure and taxes.</p>"
-        if view in ("reports", "accounting") and data.get("unresolved"):
-            body += distribution(
-                "Lifetime reconciliation exceptions", data["unresolved"]
-            )
-        if legacy:
-            body += "<p>Aggregate snapshot only. Detail, exports and unsupported periods unavailable.</p>"
-        if aggregate:
-            gross, dev, routing, net = [aggregate[k] for k in KEYS]
-            if view == "overview":
-                body += financial_overview(gross, dev, routing, net, rows, legacy, fiat)
-            else:
-                body += cards(
-                    [
-                        (k, money(v))
-                        for k, v in zip(
-                            ("Gross fees", "Developer", "Lightning cost", "Net revenue"),
-                            (gross, dev, routing, net),
-                        )
-                    ]
-                    + [
-                        ("Net / gross", f"{net * 100 / gross:.2f}%" if gross else None),
-                        (
-                            "Losses / settled",
-                            f"{sum(t['net_msat'] < 0 for t in rows)} / {len(rows)}"
-                            if not legacy
-                            else None,
-                        ),
-                    ]
-                )
-        by_day = defaultdict(list)
-        for d, r, t in detail:
-            by_day[d[:10]].append(t)
-        trend = {
-            d: Decimal(totals(by_day[d])["net_msat"]) / 1000 for d in sorted(by_day)
-        }
-        body += '<div class="grid">' + chart("Net revenue", trend, "sats")
-        if view == "overview":
-            body += (
-                chart(
-                    "Completed volume · creation date",
-                    dict(sorted(daily.items())),
-                    "sats",
-                )
-                + "</div>"
-            )
-            body += "<h2>Orders by creation date</h2>" + cards(
-                [
-                    ("Completed", sum(states[k] for k in COMPLETED)),
-                    ("Pending", states["pending"]),
-                    ("Canceled", sum(v for k, v in states.items() if "canceled" in k)),
-                    ("Expired", states["expired"]),
-                    ("Known volume", money(volume * 1000)),
-                    ("Bitcoin", f"{Decimal(volume) / 100000000:.8f} BTC"),
-                ]
-            )
-            body += (
-                f'<p>{missing} undated orders included only in lifetime · {unknown_volume} completed without a known BTC amount.</p><div class="grid">'
-                + distribution("Order states", states)
-                + distribution("Original fiat volume", volumes)
-                + "</div>"
-                + health
-            )
-            if incidents:
-                body += incidents_panel(incidents[:1], tz, True)
-            if aggregate:
-                body += distribution(
-                    "Fee components · msat",
-                    {"Developer": dev, "Routing": routing, "Retained": max(net, 0)},
-                )
-            if trades:
-                body += table(TRADE_HEADERS, trade_rows[:5])
-        else:
-            body += (
-                distribution(
-                    "Fees · msat",
-                    {"Gross": gross, "Developer": dev, "Routing": routing},
-                )
-                if aggregate
-                else ""
-            ) + "</div>"
-            if not legacy:
-                body += f'<a class="download" href="/accounting.csv?{esc(urlencode(base))}">Export all settlements · CSV (msat)</a>'
-                body += "<h2>Daily subtotals · sats</h2>" + table(
-                    (
-                        "Day",
-                        "Count",
-                        "Gross",
-                        "Developer",
-                        "Routing",
-                        "Net",
-                        "Current value",
-                    ),
-                    [
-                        (
-                            day,
-                            len(ts),
-                            *(sats(v) for v in totals(ts).values()),
-                            fiat(totals(ts)["net_msat"]),
-                        )
-                        for day, ts in by_day.items()
-                    ],
-                )
-                body += "<h2>Settlement ledger · sats</h2>" + table(
-                    (
-                        "Settled",
-                        "Reference",
-                        "Gross",
-                        "Developer",
-                        "Routing",
-                        "Net",
-                        "Current value",
-                        "Net msat",
-                    ),
-                    [
-                        (
-                            d,
-                            r,
-                            *(sats(t[k]) for k in KEYS),
-                            fiat(t["net_msat"]),
-                            t["net_msat"],
-                        )
-                        for d, r, t in detail
-                    ],
-                    7,
-                )
-    elif view == "trades":
-        offset = (page - 1) * 50
-        body += f'<p>{len(trade_rows)} orders · completed filter uses payout date (fallback: settlement, then creation); otherwise creation date · {missing} undated across history. One snapshot per order. The order counter is not a verified retry count. Verified payments include developer legs.</p><a class="download" href="/trades.csv?{esc(urlencode(q))}">Export all matches · CSV</a>'
-        body += table(TRADE_HEADERS, trade_rows[offset : offset + 50])
-        if page > 1:
-            body += f'<a href="{link(q, page=page - 1)}">← Previous</a> '
-        body += f" Page {page} "
-        if offset + 50 < len(trade_rows):
-            body += f'<a href="{link(q, page=page + 1)}">Next →</a>'
-    elif view == "lightning":
-        body += lightning_panel(rows) if not legacy else "No settlement detail"
-    elif view == "health":
-        body += health + incidents_panel(incidents, tz)
-    elif view == "disputes":
-        body += (
-            '<p>All historical observations. Confirm current state in <a rel="noreferrer" href="https://mostro.network/docs-english/clients.html">Bosstro</a>. Open invoice expiry is not an accepted HTLC deadline. Verify accepted holds immediately.</p>'
-            + table(
-                (
-                    "Review",
-                    "Dispute",
-                    "Order",
-                    "Status",
-                    "Opened",
-                    "Since opening",
-                    "Fiat",
-                    "Currency",
-                    "Sats",
-                    "Escrow",
-                    "Open invoice expiry",
-                    "Last seen",
-                ),
-                disputes,
-            )
-        )
-    elif view == "settings":
-        body += "<p>Defaults are stored in this browser. Refresh is in seconds, 0 disables it. Week begins Monday. Choose previous month for a specific month, or custom for inclusive dates.</p>"
+    def financial(label, value, cls=""):
+        if value is None:
+            return metric(label, "—", tr("Unavailable", "Non disponibile"), cls)
+        return metric(label, sats(value) + " sat", fiat(value) or (
+            tr("Quote unavailable", "Quotazione non disponibile") if currency != "SATS" else ""
+        ), cls)
+
+    completed = sum(states[k] for k in COMPLETED)
+    count_text = str(completed)
+    if period == "lifetime":
+        # The accounting feed is an independent count of actual completed orders.
+        count_text = str(data["completed"])
+    known_verified = len(rows) if not legacy else (aggregate or {}).get("trades")
+    body = '<section class="summary"><div class="section-title"><h2>' + tr("Trade summary", "Riepilogo scambi") + "</h2>"
+    body += '<span>' + esc(tr("All time", "Tutto lo storico") if period == "lifetime" else f"{start:%d/%m/%Y} – {end:%d/%m/%Y}") + '</span></div>'
+    body += '<div class="hero-metrics">'
+    body += metric(tr("Completed trades", "Scambi completati"), count_text,
+                   tr("Recorded in trade history", "Registrati nello storico") if period != "lifetime" else tr("Accounting input: all completed", "Fonte contabile: tutti i completati"))
+    body += metric(tr("Recorded trade volume", "Volume scambiato registrato"), f"{volume:,} sat",
+                   f"{Decimal(volume) / 100000000:.8f} BTC" + (" · " + fiat(volume * 1000) if price else ""))
+    body += financial(tr("Net trade earnings", "Guadagno netto scambi"),
+                      aggregate["net_msat"] if aggregate is not None else None, "net" if aggregate is None or aggregate["net_msat"] >= 0 else "negative")
+    body += '</div><div class="cost-metrics">'
+    for k, en, it in (("gross_msat", "Gross fees", "Commissioni incassate"),
+                      ("developer_msat", "Developer fees", "Commissioni sviluppatori"),
+                      ("routing_msat", "Lightning costs", "Costi Lightning")):
+        body += financial(tr(en, it), aggregate[k] if aggregate is not None else None)
+    body += '</div><p class="note">' + esc(tr(
+        f"Verified financial records in period: {known_verified if known_verified is not None else '—'}. Lifetime: {data['reconciled']} of {data['completed']} completed verified; {data['completed'] - data['reconciled']} not yet verified. Net excludes infrastructure and taxes.",
+        f"Scambi con ricavi verificati nel periodo: {known_verified if known_verified is not None else '—'}. Totale storico: {data['reconciled']} su {data['completed']} completati verificati; {data['completed'] - data['reconciled']} non ancora verificati. Il netto esclude infrastruttura e imposte."
+    )) + '</p>'
+    if legacy:
+        body += '<p class="note">' + tr("Aggregate snapshot only; detail and exports unavailable.", "Solo dati aggregati; dettagli ed esportazioni non disponibili.") + '</p>'
+    if undated_completed or settlement_fallback or unknown_volume or (period=="lifetime" and completed != data["completed"]):
+        body += '<p class="note">' + esc(tr(
+            f"History: {completed} completed in selection; {undated_completed} without completion or settlement date (all time only); {settlement_fallback} use escrow settlement date; {unknown_volume} without volume.",
+            f"Storico: {completed} completati nel periodo; {undated_completed} senza data di completamento o rilascio (solo nello storico totale); {settlement_fallback} datati al rilascio escrow; {unknown_volume} senza importo."
+        )) + '</p>'
+    body += '</section>'
+    by_day = defaultdict(int)
+    for d, ref, t in detail:
+        by_day[d[:10]] += t["net_msat"]
+    body += '<section class="chart-section">' + chart(tr("Daily net earnings", "Guadagno netto giornaliero"),
+        {d: Decimal(v) / 1000 for d, v in sorted(by_day.items())}, "sat", tr) + '</section>'
+    body += '<section><div class="section-title"><h2>' + tr("Most used Lightning channels", "Canali Lightning più utilizzati") + '</h2></div>'
+    body += channel_ranking(rows, aliases or {}, tr) if not legacy else '<p>' + tr("No channel details.", "Dettagli canali non disponibili.") + '</p>'
+    body += '</section><section><div class="section-title"><h2>' + tr("Open disputes", "Dispute in corso") + f' <span class="count">{len(disputes)}</span></h2></div>'
+    if disputes:
+        body += table(tuple(tr(en,it) for en,it in (
+            ("Dispute", "Disputa"), ("Order", "Ordine"), ("Status", "Stato"), ("Opened", "Apertura"),
+            ("Fiat", "Fiat"), ("Currency", "Valuta"), ("Sats", "Sats"),
+            ("Escrow", "Escrow"), ("Last seen", "Ultima osservazione"))),
+            [(r[1],r[2],r[3],r[4],r[6],r[7],r[8],r[9],r[11]) for r in disputes])
+        if any(r[0]=="CHECK NOW" for r in disputes):
+            body += '<p class="loss">' + tr("Check pending holds immediately in Bosstro.", "Verifica subito gli escrow pendenti in Bosstro.") + '</p>'
     else:
-        body += '<article><h2>Mostro · Bitcoin peer to peer</h2><p>Mostro coordinates peer-to-peer Bitcoin trades over Nostr, using Lightning for escrow and settlement.</p><a rel="noreferrer" href="https://mostro.network/">Official project ↗</a><p>Independent operator console · MostroEuropa · MIT · 0.4.0 RC</p></article>'
-    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{view.title()} · Mostro</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><script defer src="/prefs.js"></script></head>
-<body class="{q["theme"]}"><aside><h1><img src="/mark.svg" width="32" alt=""> MOSTRO</h1><nav>{nav}</nav><small>EUROPA / 0.4.0 RC</small></aside><main><header><h1>{view.title()}</h1><small>● READ ONLY · {esc(q["tz"])}</small><a href="{link(q)}">↻ Refresh</a></header>{form}
-<p>{esc(freshness(age))} · Snapshot {esc(stamp(data["generated_at"], tz))} · {esc("BTC / " + currency + " " + str(price) + " · current valuation · " + source if price else currency + " · quote unavailable" if currency != "SATS" else "Sats only")}</p>{body}</main></body></html>"""
+        body += '<p class="empty">' + tr("No open disputes observed.", "Nessuna disputa aperta rilevata.") + '</p>'
+    body += '<p class="note">' + tr("Latest observations across all dates. Confirm current dispute state in Bosstro.", "Ultime osservazioni di tutto lo storico. Verifica lo stato attuale in Bosstro.") + '</p></section>'
+    # Completed trades only in HTML; CSV remains backward compatible with explicit filters.
+    completed_rows = sorted((r for r in trade_rows if r[3] in COMPLETED),
+                            key=lambda r: r[14] or stamp(accounting.get(r[1], {}).get("settled_at"), tz) or "", reverse=True)
+    offset = (int(q["page"]) - 1) * 50
+    body += '<section><div class="section-title"><h2>' + tr("Completed trade history", "Storico scambi completati") + '</h2><div class="actions">'
+    body += f'<a class="download" href="/trades.csv?{esc(urlencode({**base, "status":"completed"}))}">CSV · {tr("Trades", "Scambi")}</a>'
+    if not legacy:
+        body += f'<a class="download" href="/accounting.csv?{esc(urlencode(base))}">CSV · {tr("Earnings", "Ricavi")}</a>'
+    body += '</div></div>'
+    body += table(tuple(tr(en,it) for en,it in (
+        ("Completed", "Completato"), ("Reference", "Riferimento"), ("Side", "Tipo"),
+        ("Fiat", "Fiat"), ("Currency", "Valuta"), ("Sats", "Sats"),
+        ("Payment method", "Pagamento"), ("Duration", "Durata"), ("Net sat", "Netto sat"))),
+        [(r[14] or stamp(accounting.get(r[1],{}).get("settled_at"),tz), r[1], r[2], r[5], r[4], r[6], r[7], r[10], r[19]) for r in completed_rows[offset:offset+50]])
+    body += '<div class="pagination">'
+    if int(q["page"]) > 1:
+        body += f'<a href="{link(base, page=int(q["page"])-1)}">← {tr("Previous", "Precedente")}</a>'
+    if offset + 50 < len(completed_rows):
+        body += f'<a href="{link(base, page=int(q["page"])+1)}">{tr("Next", "Successiva")} →</a>'
+    body += '</div></section>'
+    freshness = tr("Data older than 15 minutes", "Dati aggiornati oltre 15 minuti fa") if age > 900 else tr("Snapshot", "Aggiornamento")
+    quote = ("BTC / " + currency + " " + str(price) + " · " + source if price else
+             tr("Fiat quote unavailable", "Quotazione fiat non disponibile") if currency != "SATS" else "")
+    return f"""<!doctype html><html lang="{q['lang']}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mostro · {tr("Trade summary", "Riepilogo scambi")}</title><link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css"><script defer src="/prefs.js"></script></head>
+<body class="{q['theme']}"><main class="single"><header><h1><img src="/mark.svg" width="36" alt=""> MOSTRO <span>ADMIN MONITOR</span></h1><a href="{link(q)}">↻ {tr("Refresh", "Aggiorna")}</a></header>{form}
+<p class="snapshot">{esc(freshness)} · {esc(stamp(data["generated_at"], tz))} {esc(" · " + quote if quote else "")}</p>{body}<footer>{tr("Read only", "Sola lettura")} · Mostro Admin Monitor</footer></main></body></html>"""
 
 
 def degraded_health(summary, history, q):
@@ -1133,7 +1109,7 @@ def degraded_health(summary, history, q):
     )
 
 
-def handler(summary, history, port):
+def handler(summary, history, port, alias_path=None):
     class Handler(BaseHTTPRequestHandler):
         timeout = 8
 
@@ -1180,6 +1156,7 @@ def handler(summary, history, port):
                         True,
                         history_data(history),
                         url.path,
+                        load_aliases(alias_path or Path(summary).with_name("channel_aliases.json")),
                     )
                     mime = "text/html" if url.path == "/" else "text/csv"
                 except (
@@ -1229,9 +1206,10 @@ def main():
     parser.add_argument("--summary", required=True)
     parser.add_argument("--history", required=True)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--aliases", help="Local channel ID to alias JSON map; defaults to channel_aliases.json beside summary")
     args = parser.parse_args()
     with HTTPServer(
-        ("127.0.0.1", args.port), handler(args.summary, args.history, args.port)
+        ("127.0.0.1", args.port), handler(args.summary, args.history, args.port, args.aliases)
     ) as server:
         server.serve_forever()
 
