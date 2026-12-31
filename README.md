@@ -86,3 +86,12 @@ asserting that the previous incident recovered.
 
 This feature uses the existing sanitized journal feed.
 It requires no additional LND RPC permissions.
+
+## Automatic Lightning channel aliases
+
+Channel aliases are refreshed automatically by the accounting
+collector. No manual mapping or additional service is required.
+Previously discovered aliases are retained for historical trades.
+
+The optional `/lnrpc.Lightning/ListChannels` permission enables
+automatic discovery. Accounting remains operational without it.

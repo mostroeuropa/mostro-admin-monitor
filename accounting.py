@@ -628,6 +628,52 @@ def dispute_holds(orders, rpc, now):
     return holds
 
 
+
+def channel_aliases(rpc):
+    """Refresh local aliases without affecting financial reconciliation."""
+    path = STATE / "channel_aliases.json"
+    aliases = {}
+
+    def valid(key, alias):
+        return (
+            re.fullmatch(r"[1-9][0-9]{0,19}", str(key))
+            and int(key) < 2**64
+            and isinstance(alias, str)
+            and 0 < len(alias.strip()) <= 128
+            and all(c.isprintable() for c in alias)
+        )
+
+    try:
+        cached = json.loads(path.read_text())
+        if isinstance(cached, dict):
+            aliases.update({
+                k: v for k, v in cached.items() if valid(k, v)
+            })
+    except (OSError, ValueError, TypeError):
+        pass
+
+    try:
+        result = subprocess.run(
+            [*rpc.command, "listchannels"],
+            capture_output=True, text=True,
+            timeout=3, check=True,
+        )
+        for channel in json.loads(result.stdout)["channels"]:
+            alias = channel.get("peer_alias")
+            for key in ("scid", "chan_id",
+                        "zero_conf_confirmed_scid"):
+                value = channel.get(key)
+                if valid(value, alias):
+                    aliases[str(value)] = alias.strip()
+
+        atomic_json(path, aliases, 0o600)
+    except (OSError, ValueError, TypeError, KeyError,
+            AttributeError, subprocess.SubprocessError):
+        pass
+
+    return aliases
+
+
 def main():
     os.umask(0o077)
     with (STATE / "collector.lock").open("a") as lock:
@@ -658,6 +704,7 @@ def main():
             "timezone": tz.key,
             "periods": summarize(results, now.astimezone(tz), rate_price(rate, time.time())),
             "trades": results, "holds": holds,
+            "channel_aliases": channel_aliases(rpc),
         })
 
 

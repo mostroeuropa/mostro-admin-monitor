@@ -1034,7 +1034,20 @@ def render(
     body += '<section class="chart-section">' + chart(tr("Daily net earnings", "Guadagno netto giornaliero"),
         {d: Decimal(v) / 1000 for d, v in sorted(by_day.items())}, "sat", tr) + '</section>'
     body += '<section><div class="section-title"><h2>' + tr("Most used Lightning channels", "Canali Lightning più utilizzati") + '</h2></div>'
-    body += channel_ranking(rows, aliases or {}, tr) if not legacy else '<p>' + tr("No channel details.", "Dettagli canali non disponibili.") + '</p>'
+    body += channel_ranking(
+        rows,
+        {**(aliases or {}), **{
+            int(k): v for k, v in
+            data.get("channel_aliases", {}).items()
+            if isinstance(k, str)
+            and re.fullmatch(r"[1-9][0-9]{0,19}", k)
+            and int(k) < 2**64
+            and isinstance(v, str)
+            and 0 < len(v.strip()) <= 128
+            and all(c.isprintable() for c in v)
+        }},
+        tr
+    ) if not legacy else '<p>' + tr("No channel details.", "Dettagli canali non disponibili.") + '</p>'
     body += '</section><section><div class="section-title"><h2>' + tr("Open disputes", "Dispute in corso") + f' <span class="count">{len(disputes)}</span></h2></div>'
     if disputes:
         body += table(tuple(tr(en,it) for en,it in (
@@ -1050,7 +1063,7 @@ def render(
     # Completed trades only in HTML; CSV remains backward compatible with explicit filters.
     completed_rows = sorted((r for r in trade_rows if r[3] in COMPLETED),
                             key=lambda r: r[14] or stamp(accounting.get(r[1], {}).get("settled_at"), tz) or "", reverse=True)
-    offset = (int(q["page"]) - 1) * 50
+    offset = (int(q["page"]) - 1) * 10
     body += '<section><div class="section-title"><h2>' + tr("Completed trade history", "Storico scambi completati") + '</h2><div class="actions">'
     body += f'<a class="download" href="/trades.csv?{esc(urlencode({**base, "status":"completed"}))}">CSV · {tr("Trades", "Scambi")}</a>'
     if not legacy:
@@ -1060,11 +1073,11 @@ def render(
         ("Completed", "Completato"), ("Reference", "Riferimento"), ("Side", "Tipo"),
         ("Fiat", "Fiat"), ("Currency", "Valuta"), ("Sats", "Sats"),
         ("Payment method", "Pagamento"), ("Duration", "Durata"), ("Net sat", "Netto sat"))),
-        [(r[14] or stamp(accounting.get(r[1],{}).get("settled_at"),tz), r[1], r[2], r[5], r[4], r[6], r[7], r[10], r[19]) for r in completed_rows[offset:offset+50]])
+        [(r[14] or stamp(accounting.get(r[1],{}).get("settled_at"),tz), r[1], r[2], r[5], r[4], r[6], r[7], r[10], r[19]) for r in completed_rows[offset:offset+10]])
     body += '<div class="pagination">'
     if int(q["page"]) > 1:
         body += f'<a href="{link(base, page=int(q["page"])-1)}">← {tr("Previous", "Precedente")}</a>'
-    if offset + 50 < len(completed_rows):
+    if offset + 10 < len(completed_rows):
         body += f'<a href="{link(base, page=int(q["page"])+1)}">{tr("Next", "Successiva")} →</a>'
     body += '</div></section>'
     freshness = tr("Data older than 15 minutes", "Dati aggiornati oltre 15 minuti fa") if age > 900 else tr("Snapshot", "Aggiornamento")
